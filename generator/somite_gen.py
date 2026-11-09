@@ -114,10 +114,11 @@ class Gen:
             for (x0, y0), (x1, y1) in zip(ks, ks[1:]):
                 # across, then a vertical step in the gap between the two columns (each row on its own lane, so no
                 # two rows' steps can meet whatever the stagger), then across into the next key's row via
-                # the step sits inside the HIGHER column's board area, one lane per row (0.6 mm apart), 1 mm in from
-                # the column boundary so the rounded board corners stay clear; lanes stay inside the switch locating holes
+                # the step sits inside the HIGHER column's board area, one lane per row (0.5 mm apart), 0.95 mm in from
+                # the column boundary so the rounded board corners stay clear; every lane keeps 0.5 mm from the
+                # switch locating holes either side, which sit 3.2 mm from the boundary
                 side = 1 if y1 < y0 else -1
-                gx = (x0 + x1) / 2 + side * (1.0 + 0.6 * (r % 3))
+                gx = (x0 + x1) / 2 + side * (0.95 + 0.5 * (r % 3))
                 self.track([(x0 - 3.09, y0 - 8.11), (gx, y0 - 8.11), (gx, y1 - 8.11), (x1 - 3.09, y1 - 8.11)],
                            f'R{r+1}', pcbnew.B_Cu)
 
@@ -173,14 +174,79 @@ class Gen:
         c = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Capacitor_SMD.pretty'), 'C_0603_1608Metric'), 'C1',
                        4 * self.px - 8.0, top + 2.2, 90)
         for pd in c.Pads(): pd.SetNet(self.net('3V3' if pd.GetNumber() == '1' else 'GND'))
+        # the sensor's output is open-drain: 1 MOhm pull-up to 3V3 (about 3 uA while the output is low)
+        rp = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Resistor_SMD.pretty'), 'R_0603_1608Metric'), 'R1',
+                        4 * self.px - 6.5, top + 4.6)
+        for pd in rp.Pads(): pd.SetNet(self.net('3V3' if pd.GetNumber() == '1' else 'HALL'))
+        rp.Reference().SetPosition(V(4 * self.px - 6.5, top + 5.8))     # label below, clear of the sensor's outline
+        pad = lambda fp, n: next(p.GetPosition() for p in fp.Pads() if p.GetNumber() == n)
+        P = lambda v: (pcbnew.ToMM(v.x), pcbnew.ToMM(v.y))
+        self.track([P(pad(rp, '2')), P(pad(h, '2'))], 'HALL')
+        self.track([P(pad(rp, '1')), P(pad(c, '1'))], '3V3')
+        # BAT+ and RST reach the controller's underside pads, which sit half across the edge of the window cut
+        # beneath it: on the bottom layer, ending inside each pad's ring 0.55 mm short of the window edge
+        ux, uy = cx, top + 10.9
+        bx, by = cx - 2.0, by0 + 0.4                                   # via above the battery's + pad
+        self.track([(ux - 5.18, uy - 0.3), (ux - 5.7, uy - 0.3), (ux - 5.7, by - 3.7), (bx, by)], 'BAT+', pcbnew.B_Cu)
+        self.via(bx, by, 'BAT+'); self.track([(bx, by), P(pad(bp, '2'))], 'BAT+')
+        rx, ry = 4 * self.px + 1.0 + 4.1, top + 1.11                   # via beside the reset button's pad 1
+        self.track([(ux - 1.325, uy - 6.55), (ux - 1.325, ry), (rx, ry)], 'RST', pcbnew.B_Cu)
+        self.via(rx, ry, 'RST'); self.track([(rx, ry), P(pad(rst, '1'))], 'RST')
+        self.u = u
         self.outline.append((x0 - 0.8, top, x1, self.battery[3] + 0.5))
         self.outline.append((4 * self.px - 10.5, top, x0, max(self.stag[3], self.stag[4]) - 8.96 + 1.0))
+
+    # ---- column links to the controller -----------------------------------------------------------------
+    LANE = [6.2, 6.87, 7.54, 8.21]     # bus lanes for C1-C4, mm below each column's bottom-row key
+    def wire_column_bus(self):
+        """C1-C4 reach the controller on the bottom layer: each column joins a bus that runs under the bottom-row keys
+        (below the switch pin slots), steps between columns on the LOWER column's side (the rows step on the higher
+        side, so the two never meet), then climbs beside the controller and peels off into its pads. C5, the column
+        nearest the controller, goes over its own top key instead."""
+        L, px = self.LANE, self.px
+        pad = lambda n: next(p.GetPosition() for p in self.u.Pads() if p.GetNumber() == n)
+        P = lambda v: (pcbnew.ToMM(v.x), pcbnew.ToMM(v.y))
+        ys = [self.stag[c] + 2 * self.py for c in range(5)]          # bottom-row key of each column
+        vx = P(pad('1'))[0] - 1.275 - 0.85                            # vias 0.85 mm left of the controller's pads
+        upx = [vx - 0.65 - 0.45 * (3 - k) for k in range(4)]          # climbing lanes: C4 nearest the pads (lowest pad)
+        assert upx[0] - 0.1 >= 4 * px + 6.9, 'channel beside the controller too narrow for the column bus'
+        paths = []
+        for k in range(4):
+            x, y = k * px, ys[k]
+            if k < 3:   # bottom of the column: extend its run past the pin slot, then drop to the bus
+                self.track([(x + 4.2, y - 6.8), (x + 4.41, y - 6.59), (x + 4.41, y + L[k])], f'C{k+1}')
+                start = (x + 4.41, y + L[k])
+            else:       # the index column already runs down to its thumb key: the via sits on that run
+                start = (x + 4.2, y + L[k])
+            self.via(*start, f'C{k+1}'); paths.append([start])
+        for g in range(4):                                            # boundary between column g and g + 1
+            y0, y1, x0, x1 = ys[g], ys[g + 1], g * px, (g + 1) * px
+            if abs(y1 - y0) < 1e-6: continue
+            lanes = list(range(g + 1))
+            assert abs(y1 - y0) < L[0] + 8.11, 'stagger step too large: the bus would meet a row step'
+            if y1 > y0:   # right column lower: step down in its left part, lowest lane first
+                xs = {k: x1 - 8.35 + 0.45 * j for j, k in enumerate(sorted(lanes, reverse=True))}
+            else:         # left column lower: step up in its right part, highest lane first
+                xs = {k: x0 + 7.02 + 0.45 * j for j, k in enumerate(lanes)}
+            for k in lanes: paths[k] += [(xs[k], y0 + L[k]), (xs[k], y1 + L[k])]
+        for k in range(4):
+            py_ = P(pad(str(k + 1)))[1]
+            paths[k] += [(upx[k], ys[4] + L[k]), (upx[k], py_), (vx, py_)]
+            self.track(paths[k], f'C{k+1}', pcbnew.B_Cu)
+            self.via(vx, py_, f'C{k+1}'); self.track([(vx, py_), P(pad(str(k + 1)))], f'C{k+1}')
+        # C5: from the inner column's top test pad, over that key's corner pad, down the channel into pad 5
+        x4, y4 = 4 * px, self.stag[4]
+        p5 = P(pad('5'))[1]
+        assert p5 - (y4 - 7.6) >= 1.2, 'pad 5 too close to the inner column top for the C5 rule'
+        self.track([(x4 + 2.2, y4 - 6.8), (x4 + 3.0, y4 - 7.6), (x4 + 8.4, y4 - 7.6), (x4 + 9.0, y4 - 7.0),
+                    (x4 + 9.0, p5 - 0.6), (x4 + 9.6, p5), (P(pad('5'))[0], p5)], 'C5')
 
     def run(self, out):
         keys = self.key_positions()
         for i, (c, r, x, y) in enumerate(keys, 1): self.add_key(i, c, r, x, y)
         self.wire_columns(keys); self.wire_rows(keys)
         self.add_tower(keys)
+        self.wire_column_bus()
         self.add_outline()
         pcbnew.SaveBoard(out, self.b)
         print(f'tower rises {self.tower_bump:.1f} mm above the keys; battery pocket {self.battery}')
