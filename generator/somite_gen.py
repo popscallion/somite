@@ -172,7 +172,14 @@ class Gen:
         r.SetStart(V(self.battery[0], self.battery[1])); r.SetEnd(V(self.battery[2], self.battery[3]))
         r.SetLayer(pcbnew.F_Fab); r.SetWidth(MM(0.15)); self.b.Add(r)
         bp = self.place(self.load('TH1'), 'BT1', cx, by0 + 2.0)
-        for pd in bp.Pads(): pd.SetNet(self.net('GND' if pd.GetNumber() == '1' else 'BAT+'))
+        # the battery's pads, spread 8 mm apart and offset 2.2 mm so its bare leads cannot touch, each marked
+        for pd in bp.Pads():
+            plus = pd.GetNumber() == '2'
+            pd.SetNet(self.net('BAT+' if plus else 'GND'))
+            pd.SetPosition(V(cx - 4.0, by0 + 1.9) if plus else V(cx + 4.0, by0 + 4.1))
+        for text, x, y, h in (('+', cx - 6.3, by0 + 1.9, 2.0), ('−', cx + 6.3, by0 + 4.1, 2.0), ('BAT', cx, by0 + 3.0, 1.0)):
+            t = pcbnew.PCB_TEXT(self.b); t.SetText(text); t.SetPosition(V(x, y)); t.SetLayer(pcbnew.F_SilkS)
+            t.SetTextSize(pcbnew.VECTOR2I(MM(h), MM(h))); t.SetTextThickness(MM(0.2 if h > 1 else 0.15)); self.b.Add(t)
         # reset button on the back edge, over the inner column, pushed from the back (as stock)
         rst = self.place(self.load('RST1'), 'SW_RST1', 4 * self.px + 1.0, top + 1.96)
         for pd in rst.Pads(): pd.SetNet(self.net('RST' if pd.GetNumber() in ('1', '3') else 'GND'))
