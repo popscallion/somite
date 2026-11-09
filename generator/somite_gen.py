@@ -89,6 +89,7 @@ class Gen:
             if n == '1': pd.SetNet(self.net(col))
             elif n == '2': pd.SetNet(self.net(mid))
             elif n == '4': pd.SetNet(self.net(row))
+            if n in ('1', '2') and pd.GetAttribute() == pcbnew.PAD_ATTRIB_PTH: self.contact_pad(pd)
         d = pcbnew.FootprintLoad(os.path.join(KLIB, 'Diode_SMD.pretty'), 'D_SOD-123')
         d = self.place(d, f'D{i}', x + 0.5, y - 2.65)
         for pd in d.Pads(): pd.SetNet(self.net(row if pd.GetNumber() == '1' else mid))   # pad 1 = cathode = row
@@ -104,6 +105,24 @@ class Gen:
         self.outline.append((x - (7.475 + edge if c == 0 else self.px / 2), y - (8.41 + edge),
                              x + (7.4 + edge if c == 5 else self.px / 2), y + self.py / 2))
         return col, row
+
+    # The switch's two contacts are soldered from below against half-holes on the edge of its slot. Delta Omega's pads
+    # leave a 0.1 mm ring; these grow away from the slot to give the iron more copper, holes unmoved. Measured against
+    # both switches' 3D models (Kailh PG1316S, Cherry MX ULP): pad 1 grows left, and narrows above its hole to clear a
+    # plastic rib under the Kailh housing; both stop 0.9 mm from the centre line, where the Kailh housing sits on the
+    # board. Rings 0.19 mm or more, 0.81 mm between the pads. Corners relative to the switch centre (y down).
+    CONTACT = {'1': [(-1.45, 0.9), (0.15, 0.9), (0.15, 1.9), (0.24, 1.9), (0.24, 3.4), (-1.45, 3.4)],
+               '2': [(1.05, 0.9), (2.55, 0.9), (2.55, 3.4), (1.05, 3.4)]}
+    def contact_pad(self, pd):
+        hole = pd.GetPosition() - pd.GetParent().GetPosition()
+        hx, hy = pcbnew.ToMM(hole.x), pcbnew.ToMM(hole.y)
+        poly = pcbnew.VECTOR_VECTOR2I([V(px - hx, py - hy) for px, py in self.CONTACT[pd.GetNumber()]])
+        pd.SetShape(pcbnew.F_Cu, pcbnew.PAD_SHAPE_CUSTOM)
+        pd.SetAnchorPadShape(pcbnew.F_Cu, pcbnew.PAD_SHAPE_CIRCLE)
+        pd.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I(MM(1.2), MM(1.2)))
+        pd.DeletePrimitivesList(pcbnew.F_Cu)
+        pd.AddPrimitivePoly(pcbnew.F_Cu, poly, 0, True)
+        pd.SetProperty(pcbnew.PAD_PROP_CASTELLATED)
 
     def wire_columns(self, keys):
         bycol = {}
