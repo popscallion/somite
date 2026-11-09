@@ -1,50 +1,61 @@
-![DELTA OMEGA](./gallery/header.png)
+# Somite
 
-# DELTA OMEGA
+A thin wireless 36-key split keyboard with ultra-low-profile switches, derived from
+[Delta Omega](https://github.com/unspecworks/delta-omega) by unspecworks.
 
-A portable ultra-low-profile (ULP) wireless 3×5+2 split keyboard.
-
-
-## Overview
-
-- Switch support: Cherry MX ULP or Kailh PG1316s
-- 34 keys, splayed and staggered with choc spacing
-- Wireless
-- CNC aluminum case
+> [!WARNING]
+> Somite is a work in progress and has not been built or ordered yet. The board is generated and checked; the case
+> has not been redesigned. Do not build from this repository yet.
 
 
-## Parameters
+## How it differs from Delta Omega
 
-![Dimension](./docs/images/dimension.png)
+- 36 keys: 3×5 plus three thumb keys a side. The thumb row reaches one key further inboard, with no splay.
+- Column stagger set by a preset: mikecinq's stagger by default, plus ortholinear and a steeper Ergonaut-like one.
+  The board's placement and wiring follow the preset.
+- 18 mm key spacing.
+- The controller (Seeed XIAO nRF52840) and the battery sit in a tower beside the thumb keys, USB-C at the back.
+- No power switch: a magnetic (Hall-effect) sensor puts each half to sleep when the halves are stacked together and
+  wakes it when they are pulled apart (ZMK soft-off).
+- Each key's diode is its own SOD-123 part, so the board can be factory-assembled.
+- Battery: a protected 301230 cell (about 110 mAh).
 
-![Layout](./docs/images/layout.png)
-
-
-## Documentation
-
-> [!NOTE]
-> This is **not** a typical low-profile (LP) or MX build. While it may look familiar, there are enough differences here that skipping the documentation could cause issues. Please take the time to read all notes and guides before starting.
-
-- [Getting Started](./docs/GETTING_STARTED.md)
-- [Bill of Materials](./docs/BOM.md)
-- [Build Guides](./docs/BUILD_GUIDES.md)
-- [Video](https://youtu.be/UktrqN3MlLI)
-- [PCB](./pcb/README.md)
-- [Case](./case/README.md)
-- [ZMK Keyboard Module](https://github.com/unspecworks/zmk-keyboard-delta-omega)
-- [Pre-conf ZMK Config](https://github.com/unspecworks/zmk-delta-omega)
-- Keycaps
-  - [Delta ULP Keycap](https://github.com/unspecworks/delta-ulp-keycap)
-
-## Photos
+Unchanged: the switch support (Kailh PG1316S or Cherry MX ULP, one footprint takes both) and Delta Omega's switch,
+controller, reset-button and battery-pad footprints.
 
 
-- [Gallery](./gallery/README.md)
-- [Prototype Gallery](./images/README.md)
-  - Diff: Port position, Thumb-cluster layout and only hot-plate way.
+## The board generator
+
+The board is not drawn by hand. [`generator/`](./generator/) rebuilds a half from a stagger preset
+([`generator/presets.json`](./generator/presets.json)) using KiCad's own Python:
+
+```sh
+KICAD_PY=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3
+"$KICAD_PY" generator/somite_gen.py mikecinq somite-left.kicad_pcb
+"$KICAD_PY" generator/route.py somite-left.kicad_pcb somite-left-routed.kicad_pcb
+```
+
+`somite_gen.py` places every part and draws the key, column, row and controller wiring by rule. `route.py` routes the
+remaining links (the rows, the sensor and the power lines) with the Java build of
+[Freerouting](https://github.com/freerouting/freerouting) 2.5.0. It needs KiCad 10 and a Java runtime.
+
+
+## Delta Omega's original design
+
+The guides, case, PCB files and photos in this repository are still Delta Omega's and describe its original 34-key
+build:
+
+- [Getting Started](./docs/GETTING_STARTED.md), [Bill of Materials](./docs/BOM.md), [Build Guides](./docs/BUILD_GUIDES.md)
+- [PCB](./pcb/README.md), [Case](./case/README.md)
+- [Gallery](./gallery/README.md), [Prototype Gallery](./images/README.md)
+- [ZMK Keyboard Module](https://github.com/unspecworks/zmk-keyboard-delta-omega),
+  [Pre-conf ZMK Config](https://github.com/unspecworks/zmk-delta-omega)
+- [Delta ULP Keycap](https://github.com/unspecworks/delta-ulp-keycap), [Video](https://youtu.be/UktrqN3MlLI)
+
 
 ## Acknowledgments and Inspirations
 
+- [unspecworks/delta-omega](https://github.com/unspecworks/delta-omega), which Somite is built from
 - [GEIGEIGEIST/TOTEM](https://github.com/GEIGEIGEIST/TOTEM)
 - [mikeholscher/zmk-config-mikecinq](https://github.com/mikeholscher/zmk-config-mikecinq)
 - [pashutk/Cherry_MX_ULP](https://github.com/pashutk/Cherry_MX_ULP)
@@ -56,11 +67,11 @@ A portable ultra-low-profile (ULP) wireless 3×5+2 split keyboard.
 
 ## Limitations and Disclaimer
 
-This is a hobby-driven project. Some aspects may be incomplete, imperfect, or problematic. Use this project **at your own risk**, and note that no warranties or guarantees are provided.
+This is a hobby-driven project. Some aspects may be incomplete, imperfect, or problematic. Use this project **at your
+own risk**, and note that no warranties or guarantees are provided.
 
 
 ## License
 
-DELTA OMEGA is licensed under [CERN-OHL-W-2.0](./LICENSE.md).
-
-![footer](./docs/images/footer.png)
+Somite is a modified version of Delta Omega and, like it, is licensed under [CERN-OHL-W-2.0](./LICENSE.md).
+[`NOTICE.md`](./NOTICE.md) lists the modifications, with dates.
