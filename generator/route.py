@@ -4,7 +4,7 @@ Run with KiCad's own Python:
   "$KICAD_PY" generator/route.py IN.kicad_pcb OUT.kicad_pcb   (FREEROUTING_JAR and JAVA override the defaults)
 Every track the generator drew by rule is locked first, so the autorouter only adds what is missing.
 """
-import os, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 import pcbnew
 
 src, out = sys.argv[1], sys.argv[2]
@@ -14,8 +14,8 @@ JAVA = os.environ.get('JAVA', '/opt/homebrew/opt/openjdk/bin/java')
 MM = pcbnew.FromMM
 
 def load():
-    # Rules for the router and the check: 0.2 mm tracks, 0.25 mm clearance (the hole-clearance rule), and 0.15 mm as
-    # the narrowest track, where the router thins a track to reach a small pad (JLC's own minimum is 0.10 mm).
+    # The router's own rules, above the manufacturing minimums in jlc-2layer.kicad_dru: 0.2 mm tracks, 0.25 mm clearance,
+    # and 0.15 mm as the narrowest track, where the router thins a track to reach a small pad.
     bd = pcbnew.LoadBoard(src)
     ds = bd.GetDesignSettings()
     ds.m_TrackMinWidth = MM(0.15)
@@ -83,4 +83,6 @@ while True:
 for t in dead: b.Remove(t)
 removed = len(dead)
 pcbnew.SaveBoard(out, b)
+rules = os.path.splitext(src)[0] + '.kicad_dru'                 # the manufacturing rules travel with the board
+if os.path.exists(rules): shutil.copyfile(rules, os.path.splitext(out)[0] + '.kicad_dru')
 print('routed ->', out, f'| {fenced} cut-outs and holes fenced | removed {removed} dangling vias and stubs | log:', log)

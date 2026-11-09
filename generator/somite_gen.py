@@ -5,7 +5,7 @@ Run with KiCad's own Python (it carries the pcbnew module):
 The switch, controller and reset footprints come from Delta Omega's tested left board (pcb/), so the parts that
 are known to work are reused unchanged, except that each key's diode becomes its own SOD-123 part.
 """
-import json, os, sys
+import json, os, shutil, sys
 import pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +28,15 @@ class Gen:
         # A fresh board with the stock design rules (emptying the stock board breaks KiCad 10's Python iterators).
         self.b = pcbnew.NewBoard(out)
         self.b.SetDesignSettings(src.GetDesignSettings()); self.b.SetCopperLayerCount(2)
+        # the board-wide minimums from JLC's 2-layer limits (the stock board's minimum clearance was 0); the finer
+        # rules that tell vias, plated pads and SMD pads apart are in jlc-2layer.kicad_dru, written beside the board
+        ds = self.b.GetDesignSettings()
+        for k, v in {'m_MinClearance': 0.10, 'm_TrackMinWidth': 0.15, 'm_ViasMinSize': 0.45, 'm_MinThroughDrill': 0.15,
+                     'm_ViasMinAnnularWidth': 0.075, 'm_HoleClearance': 0.2, 'm_HoleToHoleMin': 0.2,
+                     'm_CopperEdgeClearance': 0.5, 'm_SilkClearance': 0.15, 'm_MinSilkTextHeight': 1.0,
+                     'm_MinSilkTextThickness': 0.15}.items():
+            setattr(ds, k, MM(v))
+        ds.m_TentViasFront = ds.m_TentViasBack = True    # vias sit under the controller, beside its underside pads
         tpl = {f.GetReference(): f for f in src.GetFootprints()}
         self.keep = {}                                           # stock footprints, copied fresh for each use
         for k in ('SW16', 'MCU2', 'RST1', 'TH1'):
@@ -192,6 +201,9 @@ class Gen:
         rx, ry = 4 * self.px + 1.0 + 4.1, top + 1.11                   # via beside the reset button's pad 1
         self.track([(ux - 1.325, uy - 6.55), (ux - 1.325, ry), (rx, ry)], 'RST', pcbnew.B_Cu)
         self.via(rx, ry, 'RST'); self.track([(rx, ry), P(pad(rst, '1'))], 'RST')
+        # the button's other reset pad, between its two mounting holes (they sit 1.375 mm above and below its centre)
+        (r3x, r3y), (r1x, r1y), (_, byc) = P(pad(rst, '3')), P(pad(rst, '1')), P(rst.GetPosition())
+        self.track([(r3x, r3y), (r3x + 1.125, byc), (r1x - 1.125, byc), (r1x, r1y)], 'RST')
         self.u = u
         self.outline.append((x0 - 0.8, top, x1, self.battery[3] + 0.5))
         self.outline.append((4 * self.px - 10.5, top, x0, max(self.stag[3], self.stag[4]) - 8.96 + 1.0))
@@ -255,4 +267,5 @@ class Gen:
 if __name__ == '__main__':
     preset, out = sys.argv[1], sys.argv[2]
     Gen(preset, out).run(out)
+    shutil.copyfile(os.path.join(HERE, 'jlc-2layer.kicad_dru'), os.path.splitext(out)[0] + '.kicad_dru')
     print('wrote', out)

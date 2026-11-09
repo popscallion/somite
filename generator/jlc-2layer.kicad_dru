@@ -1,0 +1,57 @@
+(version 1)
+# Manufacturing rules for a 2-layer, 1 oz board from JLCPCB's published capabilities (read 2026-11-09,
+# https://jlcpcb.com/capabilities/pcb-capabilities). Where JLC names a recommended or no-extra-cost value it is used
+# here instead of the absolute minimum, which is given in the comment. Somite's own stricter choices are marked.
+# KiCad gives later rules priority, so general rules come first.
+
+(rule "track width (Somite: 0.15; JLC minimum 0.10)"
+  (constraint track_width (min 0.15mm)))
+
+(rule "clearance, copper to copper (JLC minimum 0.10)"
+  (constraint clearance (min 0.10mm)))
+
+(rule "SMD pad to SMD pad, other nets (JLC minimum 0.15)"
+  (condition "A.Type == 'Pad' && B.Type == 'Pad' && !A.isPlated() && !B.isPlated() && A.Net != B.Net")
+  (constraint clearance (min 0.15mm)))
+
+(rule "copper to board edge (Somite: 0.5, as Delta Omega; JLC minimum 0.2 to a routed edge)"
+  (constraint edge_clearance (min 0.5mm)))
+
+(rule "via size (JLC: 0.2 hole preferred, 0.45 diameter avoids extra cost; minimum 0.15 / 0.25)"
+  (condition "A.Type == 'Via'")
+  (constraint hole_size (min 0.2mm))
+  (constraint via_diameter (min 0.45mm))
+  (constraint annular_width (min 0.075mm)))
+
+(rule "via hole to other copper (JLC minimum 0.2)"
+  (condition "A.Type == 'Via'")
+  (constraint hole_clearance (min 0.2mm)))
+
+(rule "plated hole (JLC minimum 0.15; annular ring minimum 0.18, 0.25 recommended)"
+  (condition "A.Type == 'Pad' && A.Pad_Type == 'Through-hole'")
+  (constraint hole_size (min 0.15mm))
+  (constraint annular_width (min 0.18mm)))
+
+(rule "plated hole to other copper (JLC: 0.35 recommended, minimum 0.28)"
+  (condition "A.Type == 'Pad' && A.Pad_Type == 'Through-hole'")
+  (constraint hole_clearance (min 0.35mm)))
+
+(rule "mechanical hole (JLC minimum 0.5; slot width minimum 1.0)"
+  (condition "A.Type == 'Pad' && A.Pad_Type == 'NPTH, mechanical'")
+  (constraint hole_size (min 0.5mm))
+  (constraint hole_clearance (min 0.2mm)))
+
+(rule "hole to hole (JLC: pad holes 0.45)"
+  (constraint hole_to_hole (min 0.45mm)))
+
+(rule "via hole to via hole (JLC minimum 0.2)"
+  (condition "A.Type == 'Via' && B.Type == 'Via'")
+  (constraint hole_to_hole (min 0.2mm)))
+
+(rule "silkscreen to pads (JLC minimum 0.15)"
+  (constraint silk_clearance (min 0.15mm)))
+
+(rule "silkscreen text (JLC minimum 1.0 high, lines 0.15)"
+  (condition "A.Layer == 'F.Silkscreen' || A.Layer == 'B.Silkscreen'")
+  (constraint text_height (min 1.0mm))
+  (constraint text_thickness (min 0.15mm)))
