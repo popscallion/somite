@@ -33,11 +33,18 @@ The board is not drawn by hand. [`generator/`](./generator/) rebuilds a half fro
 KICAD_PY=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3
 "$KICAD_PY" generator/somite_gen.py mikecinq somite-left.kicad_pcb
 "$KICAD_PY" generator/route.py somite-left.kicad_pcb somite-left-routed.kicad_pcb
+"$KICAD_PY" generator/check_wiring.py somite-left-routed.kicad_pcb
+kicad-cli pcb drc somite-left-routed.kicad_pcb
 ```
 
 `somite_gen.py` places every part and draws the key, column, row and controller wiring by rule. `route.py` routes the
 remaining links (the rows, the sensor and the power lines) with the Java build of
 [Freerouting](https://github.com/freerouting/freerouting) 2.5.0. It needs KiCad 10 and a Java runtime.
+
+Two checks follow. `check_wiring.py` follows every key from its switch through its diode to the controller pin it
+reaches, and compares that with the key matrix in [`firmware/somite.dtsi`](./firmware/somite.dtsi) (ZMK). KiCad's
+design check measures the board against [`generator/jlc-2layer.kicad_dru`](./generator/jlc-2layer.kicad_dru),
+manufacturing rules from JLCPCB's published 2-layer limits, which the generator writes beside every board.
 
 
 ## Delta Omega's original design
