@@ -140,10 +140,11 @@ class Gen:
     # ---- controller tower: controller, then battery, beside the inner column, above the inboard thumb
     XIAO_PINS = {'1': 'C1', '2': 'C2', '3': 'C3', '4': 'C4', '5': 'C5', '6': 'R1', '7': 'R2', '8': 'R4', '9': 'R3',
                  '10': 'C6', '11': 'HALL', '12': '3V3', '13': 'GND', '14': 'VBUS', '15': 'BAT+', '21': 'RST'}
+    TOWER_GAP = float(os.environ.get('SOMITE_TOWER_GAP', '3.0'))
     BATTERY = (13.5, 37.0)       # pocket for a protected 301230 cell, wires leaving the top end
     def add_tower(self, keys):
         t3 = keys[-1]
-        x0 = 4 * self.px + 7.9 + 0.6
+        x0 = 4 * self.px + 7.9 + self.TOWER_GAP          # routing channel between the inner column and the tower
         x1 = max(t3[2] + 7.95, x0 + 2 * (9.285 + 0.55))     # controller pads reach 9.285 mm from its centre
         cx = (x0 + x1) / 2
         key_top = min(y for (_, _, _, y) in keys) - 8.96
