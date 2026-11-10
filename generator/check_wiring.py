@@ -1,7 +1,7 @@
 """Check a generated board's wiring against the firmware's key matrix.
 
 Run with KiCad's own Python:
-  "$KICAD_PY" generator/check_wiring.py BOARD.kicad_pcb     (a left half: the right half is not generated yet)
+  "$KICAD_PY" generator/check_wiring.py BOARD.kicad_pcb [left|right]      (left by default)
 For every key it follows the board's nets from the switch through its diode to a row and a column, to the controller
 pad each reaches, to the XIAO pin on that pad, to the matrix position the firmware scans there, and compares that
 with the position firmware/somite.dtsi gives that key. It also checks the sensor, battery and reset wiring. It reads
@@ -13,7 +13,9 @@ import pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FW = os.path.join(os.path.dirname(HERE), 'firmware')
-board, half = sys.argv[1], 'left'
+board = sys.argv[1]
+half = sys.argv[2] if len(sys.argv) > 2 else 'left'
+assert half in ('left', 'right'), 'half must be left or right'
 
 # Seeed XIAO nRF52840, seen from above with USB at the top: pads 1-7 down the left are D0-D6; pads 8-14 up the right
 # are D7, D8, D9, D10, 3V3, GND, 5V (Delta Omega's board carries the same nets on pads 12-14)
@@ -26,7 +28,7 @@ def gpios(text, prop):
 
 dtsi = open(os.path.join(FW, 'somite.dtsi')).read()
 overlay = open(os.path.join(FW, f'somite_{half}.overlay')).read()
-rows, cols = gpios(dtsi, 'row-gpios'), gpios(overlay, 'col-gpios')
+rows, cols = gpios(overlay, 'row-gpios') or gpios(dtsi, 'row-gpios'), gpios(overlay, 'col-gpios')   # an overlay may set its own rows
 direction = re.search(r'diode-direction\s*=\s*"(\w+)"', dtsi).group(1)
 offset = int((re.search(r'col-offset\s*=\s*<(\d+)>', overlay) or [0, 0])[1])
 rc = [(int(r), int(c)) for r, c in re.findall(r'RC\((\d+),\s*(\d+)\)', re.search(r'map\s*=\s*<(.*?)>;', dtsi, re.S).group(1))]
@@ -41,7 +43,8 @@ for pad, n in u1.items():
     if n and pad in XIAO: pin_of.setdefault(n, set()).add(XIAO[pad])
 bad = []
 
-# keys, in the order the map lists them: the top three rows left to right, then the thumb row left to right
+# keys, in the order the map lists them: the top three rows left to right, then the thumb row left to right (on the
+# right half that starts from the inboard thumb's column)
 sw = [f for r, f in fps.items() if re.fullmatch(r'SW\d+', r)]
 xs = sorted({round(pcbnew.ToMM(f.GetPosition().x), 1) for f in sw})
 bycol = {i: sorted((f for f in sw if round(pcbnew.ToMM(f.GetPosition().x), 1) == x), key=lambda f: f.GetPosition().y)

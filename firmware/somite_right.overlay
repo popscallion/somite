@@ -1,18 +1,25 @@
 #include "somite.dtsi"
 
-/* Right half, assumed to be the left board mirrored (not generated yet): listed left to right, C6 (inboard thumb)
- * then C5 (inner) to C1 (pinky); matrix columns 6-11. */
+/* Right half: the left half's layout mirrored, with the controller unturned, so its D0-D6 pads face the board edge
+ * and its pins are assigned to suit the wiring that reaches them (see somite.dtsi). Columns are listed left to right,
+ * C6 (inboard thumb) then C5 (inner) to C1 (pinky); matrix columns 6-11. */
 &default_transform {
     col-offset = <6>;
 };
 
 &kscan0 {
+    row-gpios
+        = <&xiao_d 4 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
+        , <&xiao_d 8 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
+        , <&xiao_d 7 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
+        , <&xiao_d 6 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
+        ;
     col-gpios
-        = <&xiao_d 9 GPIO_ACTIVE_HIGH>
-        , <&xiao_d 4 GPIO_ACTIVE_HIGH>
-        , <&xiao_d 3 GPIO_ACTIVE_HIGH>
-        , <&xiao_d 2 GPIO_ACTIVE_HIGH>
-        , <&xiao_d 1 GPIO_ACTIVE_HIGH>
+        = <&xiao_d 5 GPIO_ACTIVE_HIGH>
+        , <&xiao_d 9 GPIO_ACTIVE_HIGH>
         , <&xiao_d 0 GPIO_ACTIVE_HIGH>
+        , <&xiao_d 1 GPIO_ACTIVE_HIGH>
+        , <&xiao_d 2 GPIO_ACTIVE_HIGH>
+        , <&xiao_d 3 GPIO_ACTIVE_HIGH>
         ;
 };

@@ -1,9 +1,13 @@
 """Generate a Somite half PCB from a stagger preset.
 
 Run with KiCad's own Python (it carries the pcbnew module):
-  "$KICAD_PY" generator/somite_gen.py PRESET OUT.kicad_pcb
+  "$KICAD_PY" generator/somite_gen.py PRESET OUT.kicad_pcb [left|right]      (left by default)
 The switch, controller and reset footprints come from Delta Omega's tested left board (pcb/), so the parts that
 are known to work are reused unchanged, except that each key's diode becomes its own SOD-123 part.
+
+The right half is the left half's layout mirrored, but no part is: a switch fits its footprint only one way round,
+and the controller stays on top with its USB port at the back. So on the right half the controller's D0-D6 pads face
+away from the keys, toward the board edge, and the wiring that reaches them is drawn by its own rules.
 """
 import json, os, shutil, sys
 import pcbnew
@@ -19,7 +23,8 @@ COLS = ['pinky', 'ring', 'middle', 'index', 'inner']
 def V(x, y): return pcbnew.VECTOR2I(MM(x), MM(y))
 
 class Gen:
-    def __init__(self, preset, out):
+    def __init__(self, preset, out, half='left'):
+        self.s = 1 if half == 'left' else -1     # direction from the outer (pinky) edge toward the controller, in x
         cfg = json.load(open(os.path.join(HERE, 'presets.json')))
         p = cfg['presets'][preset]
         self.px, self.py = cfg['pitch_x'], cfg['pitch_y']
@@ -70,11 +75,11 @@ class Gen:
     def key_positions(self):
         k = []
         for c in range(5):
-            for r in range(3): k.append((c, r, c * self.px, self.stag[c] + r * self.py))
+            for r in range(3): k.append((c, r, self.s * c * self.px, self.stag[c] + r * self.py))
         ty = self.stag[4] + 3 * self.py
-        k.append((3, 3, 3 * self.px, self.stag[3] + 3 * self.py))      # thumb under index
-        k.append((4, 3, 4 * self.px, ty))                                # thumb under inner
-        k.append((5, 3, 5 * self.px, ty + self.indrop))                  # inboard thumb, own column
+        k.append((3, 3, self.s * 3 * self.px, self.stag[3] + 3 * self.py))      # thumb under index
+        k.append((4, 3, self.s * 4 * self.px, ty))                                # thumb under inner
+        k.append((5, 3, self.s * 5 * self.px, ty + self.indrop))                  # inboard thumb, own column
         return k
 
     def add_key(self, i, c, r, x, y):
@@ -100,10 +105,11 @@ class Gen:
         self.via(*X(-3.09, -8.11), row)
         self.track([X(-0.5 + 2.3, 2.4), X(1.8, 0.07), X(2.15, -0.33), X(2.15, -2.65)], mid)
         # board area for this key: the whole key cell between neighbours; at the outer edges, copper + 0.55 mm
-        # (the stock rule is 0.5 mm copper-to-edge). Top: the row via reaches y - 8.41.
-        edge = 0.55
-        self.outline.append((x - (7.475 + edge if c == 0 else self.px / 2), y - (8.41 + edge),
-                             x + (7.4 + edge if c == 5 else self.px / 2), y + self.py / 2))
+        # (the stock rule is 0.5 mm copper-to-edge). Top: the row via reaches y - 8.41. The switch is not mirrored on the
+        # right half, so there its copper still reaches 7.475 mm to its left and 7.4 mm to its right.
+        edge, lft, rgt = 0.55, (0 if self.s > 0 else 5), (5 if self.s > 0 else 0)
+        self.outline.append((x - (7.475 + edge if c == lft else self.px / 2), y - (8.41 + edge),
+                             x + (7.4 + edge if c == rgt else self.px / 2), y + self.py / 2))
         return col, row
 
     # The switch's two contacts are soldered from below against half-holes on the edge of its slot. Delta Omega's pads
@@ -169,13 +175,20 @@ class Gen:
     # ---- controller tower: controller, then battery, beside the inner column, above the inboard thumb
     XIAO_PINS = {'1': 'C1', '2': 'C2', '3': 'C3', '4': 'C4', '5': 'C5', '6': 'R1', '7': 'R2', '8': 'R4', '9': 'R3',
                  '10': 'C6', '11': 'HALL', '12': '3V3', '13': 'GND', '14': 'VBUS', '15': 'BAT+', '21': 'RST'}
+    # Right half: pads 1-7 (D0-D6) face the board edge. They take the nets that arrive under the controller in
+    # order (C4 to C1 from the column bus, R1 from the inner column's top key, C6 and R4 from the inboard thumb);
+    # the pads facing the keys take R3, R2 and C5, which reach them on the top layer, and the sensor stays on D10.
+    XIAO_PINS_RIGHT = {'1': 'C4', '2': 'C3', '3': 'C2', '4': 'C1', '5': 'R1', '6': 'C6', '7': 'R4', '8': 'R3', '9': 'R2',
+                       '10': 'C5', '11': 'HALL', '12': '3V3', '13': 'GND', '14': 'VBUS', '15': 'BAT+', '21': 'RST'}
     TOWER_GAP = float(os.environ.get('SOMITE_TOWER_GAP', '3.0'))
     BATTERY = (13.5, 37.0)       # pocket for a protected 301230 cell, wires leaving the top end
     def add_tower(self, keys):
+        # worked out for the left half; on the right half every x is mirrored (M), but each part keeps its orientation
+        M = lambda x: self.s * x
         t3 = keys[-1]
         x0 = 4 * self.px + 7.9 + self.TOWER_GAP          # routing channel between the inner column and the tower
-        x1 = max(t3[2] + 7.95, x0 + 2 * (9.285 + 0.55))     # controller pads reach 9.285 mm from its centre
-        cx = (x0 + x1) / 2
+        x1 = max(M(t3[2]) + 7.95, x0 + 2 * (9.285 + 0.55))     # controller pads reach 9.285 mm from its centre
+        cx = M((x0 + x1) / 2)
         key_top = min(y for (_, _, _, y) in keys) - 8.96
         t3_top = t3[3] - 7.8
         need = 23.95 + 0.5 + self.BATTERY[1] + 0.5      # controller incl. its lower cut-out, gaps, battery
@@ -183,7 +196,7 @@ class Gen:
         self.tower_bump = key_top - top                   # how far the tower rises above the keys
         u = self.place(self.load('MCU2'), 'U1', cx, top + 10.9)
         for pd in u.Pads():
-            n = self.XIAO_PINS.get(pd.GetNumber())
+            n = (self.XIAO_PINS if self.s > 0 else self.XIAO_PINS_RIGHT).get(pd.GetNumber())
             if n: pd.SetNet(self.net(n))
         by0 = top + 23.95 + 0.5
         self.battery = (cx - self.BATTERY[0] / 2, by0, cx + self.BATTERY[0] / 2, by0 + self.BATTERY[1])
@@ -200,20 +213,23 @@ class Gen:
             t = pcbnew.PCB_TEXT(self.b); t.SetText(text); t.SetPosition(V(x, y)); t.SetLayer(pcbnew.F_SilkS)
             t.SetTextSize(pcbnew.VECTOR2I(MM(h), MM(h))); t.SetTextThickness(MM(0.2 if h > 1 else 0.15)); self.b.Add(t)
         # reset button on the back edge, over the inner column, pushed from the back (as stock)
-        rst = self.place(self.load('RST1'), 'SW_RST1', 4 * self.px + 1.0, top + 1.96)
+        rst = self.place(self.load('RST1'), 'SW_RST1', M(4 * self.px + 1.0), top + 1.96)
         for pd in rst.Pads(): pd.SetNet(self.net('RST' if pd.GetNumber() in ('1', '3') else 'GND'))
-        # magnetic sensor (omnipolar Hall switch, SOT-23) and its 0.1 uF capacitor; final spot follows the case magnet
+        # magnetic sensor (omnipolar Hall switch, SOT-23) and its 0.1 uF capacitor; final spot follows the case magnet.
+        # The three parts keep the same arrangement on both halves (mirroring their places alone would cross the
+        # sensor's output over its supply); on the right half the group fills the same span, mirrored.
+        g = 4 * self.px - 8.0 if self.s > 0 else -(4 * self.px - 3.77)
         h = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Package_TO_SOT_SMD.pretty'), 'SOT-23'), 'U2',
-                       4 * self.px - 5.0, top + 2.2)
+                       g + 3.0, top + 2.2)
         for pd in h.Pads(): pd.SetNet(self.net({'1': '3V3', '2': 'HALL', '3': 'GND'}[pd.GetNumber()]))
         c = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Capacitor_SMD.pretty'), 'C_0603_1608Metric'), 'C1',
-                       4 * self.px - 8.0, top + 2.2, 90)
+                       g, top + 2.2, 90)
         for pd in c.Pads(): pd.SetNet(self.net('3V3' if pd.GetNumber() == '1' else 'GND'))
         # the sensor's output is open-drain: 1 MOhm pull-up to 3V3 (about 3 uA while the output is low)
         rp = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Resistor_SMD.pretty'), 'R_0603_1608Metric'), 'R1',
-                        4 * self.px - 6.5, top + 4.6)
+                        g + 1.5, top + 4.6)
         for pd in rp.Pads(): pd.SetNet(self.net('3V3' if pd.GetNumber() == '1' else 'HALL'))
-        rp.Reference().SetPosition(V(4 * self.px - 6.5, top + 5.8))     # label below, clear of the sensor's outline
+        rp.Reference().SetPosition(V(g + 1.5, top + 5.8))     # label below, clear of the sensor's outline
         pad = lambda fp, n: next(p.GetPosition() for p in fp.Pads() if p.GetNumber() == n)
         P = lambda v: (pcbnew.ToMM(v.x), pcbnew.ToMM(v.y))
         self.track([P(pad(rp, '2')), P(pad(h, '2'))], 'HALL')
@@ -221,18 +237,24 @@ class Gen:
         # BAT+ and RST reach the controller's underside pads, which sit half across the edge of the window cut
         # beneath it: on the bottom layer, ending inside each pad's ring 0.55 mm short of the window edge
         ux, uy = cx, top + 10.9
-        bx, by = cx - 2.0, by0 + 0.4                                   # via above the battery's + pad
-        self.track([(ux - 5.18, uy - 0.3), (ux - 5.7, uy - 0.3), (ux - 5.7, by - 3.7), (bx, by)], 'BAT+', pcbnew.B_Cu)
-        self.via(bx, by, 'BAT+'); self.track([(bx, by), P(pad(bp, '2'))], 'BAT+')
-        rx, ry = 4 * self.px + 1.0 + 4.1, top + 1.11                   # via beside the reset button's pad 1
+        if self.s > 0:
+            bx, by = cx - 2.0, by0 + 0.4                                   # via above the battery's + pad
+            self.track([(ux - 5.18, uy - 0.3), (ux - 5.7, uy - 0.3), (ux - 5.7, by - 3.7), (bx, by)], 'BAT+', pcbnew.B_Cu)
+            self.via(bx, by, 'BAT+'); self.track([(bx, by), P(pad(bp, '2'))], 'BAT+')
+        else:
+            # right half: the bottom layer under the controller carries the crossing to its far pads, so BAT+ runs on
+            # the top layer, between those pads' vias and the window, straight down to the battery's + pad
+            self.track([(ux - 5.18, uy - 0.3), (ux - 5.35, uy - 0.13), (ux - 5.35, by0 + 0.9), P(pad(bp, '2'))], 'BAT+')
+        rx, ry = M(4 * self.px + 1.0 + 4.1), top + 1.11            # via beside the reset button's pad nearer the tower
         self.track([(ux - 1.325, uy - 6.55), (ux - 1.325, ry), (rx, ry)], 'RST', pcbnew.B_Cu)
-        self.via(rx, ry, 'RST'); self.track([(rx, ry), P(pad(rst, '1'))], 'RST')
+        self.via(rx, ry, 'RST'); self.track([(rx, ry), P(pad(rst, '1' if self.s > 0 else '3'))], 'RST')
         # the button's other reset pad, between its two mounting holes (they sit 1.375 mm above and below its centre)
         (r3x, r3y), (r1x, r1y), (_, byc) = P(pad(rst, '3')), P(pad(rst, '1')), P(rst.GetPosition())
         self.track([(r3x, r3y), (r3x + 1.125, byc), (r1x - 1.125, byc), (r1x, r1y)], 'RST')
         self.u = u
-        self.outline.append((x0 - 0.8, top, x1, self.battery[3] + 0.5))
-        self.outline.append((4 * self.px - 10.5, top, x0, max(self.stag[3], self.stag[4]) - 8.96 + 1.0))
+        for (a, y0, b, y1) in ((x0 - 0.8, top, x1, self.battery[3] + 0.5),
+                               (4 * self.px - 10.5, top, x0, max(self.stag[3], self.stag[4]) - 8.96 + 1.0)):
+            self.outline.append((a, y0, b, y1) if self.s > 0 else (-b, y0, -a, y1))
 
     # ---- column links to the controller -----------------------------------------------------------------
     LANE = [6.2, 6.87, 7.54, 8.21]     # bus lanes for C1-C4, mm below each column's bottom-row key
@@ -241,16 +263,21 @@ class Gen:
         (below the switch pin slots), steps between columns on the LOWER column's side (the rows step on the higher
         side, so the two never meet), then climbs beside the controller and peels off into its pads. C5, the column
         nearest the controller, goes over its own top key instead."""
-        L, px = self.LANE, self.px
+        L, px, s = self.LANE, self.px, self.s
         pad = lambda n: next(p.GetPosition() for p in self.u.Pads() if p.GetNumber() == n)
         P = lambda v: (pcbnew.ToMM(v.x), pcbnew.ToMM(v.y))
         ys = [self.stag[c] + 2 * self.py for c in range(5)]          # bottom-row key of each column
-        vx = P(pad('1'))[0] - 1.275 - 0.85                            # vias 0.85 mm left of the controller's pads
-        upx = [vx - 0.65 - 0.45 * (3 - k) for k in range(4)]          # climbing lanes: C4 nearest the pads (lowest pad)
-        assert upx[0] - 0.1 >= 4 * px + 6.9, 'channel beside the controller too narrow for the column bus'
+        if s > 0:
+            vx = P(pad('1'))[0] - 1.275 - 0.85                        # vias 0.85 mm left of the controller's pads
+            upx = [vx - 0.65 - 0.45 * (3 - k) for k in range(4)]      # climbing lanes: C4 nearest the pads (lowest pad)
+            assert upx[0] - 0.1 >= 4 * px + 6.9, 'channel beside the controller too narrow for the column bus'
+        else:           # the same lanes, mirrored, beside the pads that face the keys
+            vx = P(pad('8'))[0] + 1.275 + 0.85
+            upx = [vx + 0.65 + 0.45 * (3 - k) for k in range(4)]
+            assert upx[0] + 0.1 <= -(4 * px + 6.9), 'channel beside the controller too narrow for the column bus'
         paths = []
         for k in range(4):
-            x, y = k * px, ys[k]
+            x, y = s * k * px, ys[k]
             if k < 3:   # bottom of the column: extend its run past the pin slot, then drop to the bus
                 self.track([(x + 4.2, y - 6.8), (x + 4.41, y - 6.59), (x + 4.41, y + L[k])], f'C{k+1}')
                 start = (x + 4.41, y + L[k])
@@ -258,15 +285,23 @@ class Gen:
                 start = (x + 4.2, y + L[k])
             self.via(*start, f'C{k+1}'); paths.append([start])
         for g in range(4):                                            # boundary between column g and g + 1
-            y0, y1, x0, x1 = ys[g], ys[g + 1], g * px, (g + 1) * px
+            y0, y1, x0, x1 = ys[g], ys[g + 1], s * g * px, s * (g + 1) * px
             if abs(y1 - y0) < 1e-6: continue
             lanes = list(range(g + 1))
+            n = len(lanes)
             assert abs(y1 - y0) < L[0] + 8.11, 'stagger step too large: the bus would meet a row step'
-            if y1 > y0:   # right column lower: step down in its left part, lowest lane first
+            # the steps keep the same distances from each switch's own holes on both halves, and switches are not
+            # mirrored, so the right half uses the other side's offsets: 7.02 mm right of a centre, 8.35 mm left of it
+            if s > 0 and y1 > y0:   # right column lower: step down in its left part, lowest lane first
                 xs = {k: x1 - 8.35 + 0.45 * j for j, k in enumerate(sorted(lanes, reverse=True))}
-            else:         # left column lower: step up in its right part, highest lane first
+            elif s > 0:             # left column lower: step up in its right part, highest lane first
                 xs = {k: x0 + 7.02 + 0.45 * j for j, k in enumerate(lanes)}
+            elif y1 > y0:           # right half, left column lower: step down in its right part, lowest lane first
+                xs = {k: x1 + 7.02 + 0.45 * (n - 1 - j) for j, k in enumerate(sorted(lanes, reverse=True))}
+            else:                   # right half, right column lower: step up in its left part, highest lane first
+                xs = {k: x0 - 8.35 + 0.45 * (n - 1 - j) for j, k in enumerate(lanes)}
             for k in lanes: paths[k] += [(xs[k], y0 + L[k]), (xs[k], y1 + L[k])]
+        if s < 0: return self.wire_far_side(paths, upx, vx, ys)
         for k in range(4):
             py_ = P(pad(str(k + 1)))[1]
             paths[k] += [(upx[k], ys[4] + L[k]), (upx[k], py_), (vx, py_)]
@@ -278,6 +313,57 @@ class Gen:
         assert p5 - (y4 - 7.6) >= 1.2, 'pad 5 too close to the inner column top for the C5 rule'
         self.track([(x4 + 2.2, y4 - 6.8), (x4 + 3.0, y4 - 7.6), (x4 + 8.4, y4 - 7.6), (x4 + 9.0, y4 - 7.0),
                     (x4 + 9.0, p5 - 0.6), (x4 + 9.6, p5), (P(pad('5'))[0], p5)], 'C5')
+
+    # ---- right half: the controller's far pads ------------------------------------------------------------
+    def wire_far_side(self, paths, upx, vx, ys):
+        """On the right half the controller's pads 1-7 face the board edge, 0.55 mm away, so every net for them comes in
+        under the controller on the bottom layer: in the corridor between the window cut beneath it and its lower
+        cut-out, then up between those pads and the window to a via beside each pad, with a short top-layer stub into
+        the pad. C1-C4 climb out of the column bus beside the controller and R1 comes down from the inner column's
+        top key, all from the keys' side; C6 and R4 come straight up from the inboard thumb, under the battery.
+        Pads 8-10, which face the keys, take R3, R2 and C5 on the top layer."""
+        L, px = self.LANE, self.px
+        u = self.u
+        smd = lambda n: next(p for p in u.Pads() if p.GetNumber() == n and p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD)
+        P = lambda v: (pcbnew.ToMM(v.x), pcbnew.ToMM(v.y))
+        pxy = lambda n: P(smd(n).GetPosition())
+        ux, uy = P(u.GetPosition())
+        # Relative to the controller: its window cut spans x -4.5 to 3.5 and ends at y 1.6; its lower cut-out starts
+        # at y 9.5. Vias sit 6.1 mm left of its centre: 0.64 mm past the pads' inner ends, 1.6 mm clear of the window.
+        fx = ux - 6.1
+        def far(net, n, path, py_=None):
+            py_ = pxy(n)[1] if py_ is None else py_
+            self.track(path + [(fx, py_)], net, pcbnew.B_Cu)
+            self.via(fx, py_, net); self.track([(fx, py_), pxy(n)], net)
+        # C1-C4 -> pads 4-1. Corridor lanes 0.45 mm apart, from 2.95 mm below the controller's centre (C1, highest)
+        # to 4.3 mm; R1's lane above them at 2.3 (0.6 mm under the window), C6's below at 5.08 (pad 6's height).
+        # Far side: C1 climbs nearest the vias, 0.65 mm clear of R1's, the others 0.45 mm further out each; the
+        # outermost (C4, 8.15 mm left of the centre) stays 1.1 mm inside the copper limit at the board edge.
+        for k in range(4):
+            lane, fk = uy + 2.95 + 0.45 * k, ux - 6.8 - 0.45 * k
+            far(f'C{k+1}', str(4 - k), paths[k] + [(upx[k], ys[4] + L[k]), (upx[k], lane), (fk, lane), (fk, pxy(str(4 - k))[1])])
+        x4, y4 = 4 * -px, self.stag[4]                               # the inner column's top key
+        assert y4 - 8.11 < uy + 2.3 - 1.0, 'inner column top too low for the R1 rule'
+        # R1: from the inner column's top-key row via, down beside the pads that face the keys, along the top lane
+        far('R1', '5', [(x4 - 3.09, y4 - 8.11), (vx, y4 - 8.11), (vx, uy + 2.3)], uy + 2.3)   # via 0.24 mm above the pad
+        # C6 and R4 from the inboard thumb, up under the battery, left of the lower cut-out (it starts 3.6 mm right of
+        # the centre): R4 straight up from its row via, C6 1.355 mm to its right; R4 lowest (pad 7's height), C6 at pad 6's.
+        x5, y5 = 5 * -px, self.stag[4] + 3 * self.py + self.indrop
+        self.track([(x5 + 2.2, y5 - 6.8), (x5 + 2.2, y5 - 8.85)], 'C6')   # over the thumb row's bottom-layer track
+        self.via(x5 + 2.2, y5 - 8.85, 'C6')
+        far('C6', '6', [(x5 + 2.2, y5 - 8.85), (ux + 1.0, y5 - 8.85), (ux + 1.0, uy + 5.08)])
+        far('R4', '7', [(x5 - 3.09, y5 - 8.11), (x5 - 3.09, uy + 7.62)])
+        # pads that face the keys, on the top layer: R3 and R2 from the inner column's row vias up the channel beside
+        # the controller (R3 nearer it, to the lower pad), C5 over its top key (above that key's row via) and down
+        top = P(self.u.GetPosition())[1] - 10.9
+        assert y4 - 8.9 >= top + 4.0, 'inner column top too high for the C5 rule (it would meet the reset button)'
+        for net, n, r, dx in (('R3', '8', 2, 9.4), ('R2', '9', 1, 8.6)):
+            yv = y4 + r * self.py - 8.11
+            self.track([(x4 - 3.09, yv), (x4 - dx, yv), (x4 - dx, pxy(n)[1]), pxy(n)], net)
+        p10 = pxy('10')
+        assert p10[1] > y4 - 8.3 + 0.5, 'pad 10 above the inner column top: the C5 rule would run upward'
+        self.track([(x4 + 2.2, y4 - 6.8), (x4 + 2.2, y4 - 8.3), (x4 + 1.6, y4 - 8.9), (x4 - 7.4, y4 - 8.9),
+                    (x4 - 8.0, y4 - 8.3), (x4 - 8.0, p10[1]), p10], 'C5')
 
     def run(self, out):
         keys = self.key_positions()
@@ -292,6 +378,8 @@ class Gen:
 
 if __name__ == '__main__':
     preset, out = sys.argv[1], sys.argv[2]
-    Gen(preset, out).run(out)
+    half = sys.argv[3] if len(sys.argv) > 3 else 'left'
+    assert half in ('left', 'right'), 'half must be left or right'
+    Gen(preset, out, half).run(out)
     shutil.copyfile(os.path.join(HERE, 'jlc-2layer.kicad_dru'), os.path.splitext(out)[0] + '.kicad_dru')
     print('wrote', out)

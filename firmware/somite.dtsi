@@ -1,13 +1,18 @@
 /*
  * Somite: key matrix shared by both halves (ZMK, Seeed XIAO nRF52840).
  *
- * The pin assignment is the board's: generator/check_wiring.py reads this file and checks every key of a generated
- * board against it. Columns and rows follow Delta Omega's assignment; Somite adds D9 for the inboard thumb key's own
- * column (Delta Omega used it for an LED) and D10 for the magnetic sensor (soft-off; not yet set up here).
+ * The pin assignment is the board's: generator/check_wiring.py reads this file and the half's overlay and checks every
+ * key of a generated board against them. On the left half, columns and rows follow Delta Omega's assignment; Somite
+ * adds D9 for the inboard thumb key's own column (Delta Omega used it for an LED) and D10 for the magnetic sensor
+ * (soft-off; not yet set up here). The right half mirrors the layout but not the controller, whose D0-D6 pads then
+ * face the board edge; its pins follow the order in which the wiring arrives there, and its overlay sets them.
  *
- *   XIAO pin   D0  D1  D2  D3  D4  D9         D5  D6  D8  D7
- *   left half  C1  C2  C3  C4  C5  C6         R1  R2  R3  R4
- *              pinky ... inner, inboard thumb top row ... thumb row
+ *   XIAO pin    D0  D1  D2  D3  D4  D9         D5  D6  D8  D7      (row-gpios below: the left half's)
+ *   left half   C1  C2  C3  C4  C5  C6         R1  R2  R3  R4
+ *
+ *   XIAO pin    D3  D2  D1  D0  D9  D5         D4  D8  D7  D6      (somite_right.overlay)
+ *   right half  C1  C2  C3  C4  C5  C6         R1  R2  R3  R4
+ *               pinky ... inner, inboard thumb top row ... thumb row
  *
  * Diodes point from column to row (each diode's cathode is on its row).
  */

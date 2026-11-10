@@ -35,14 +35,26 @@ KICAD_PY=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Vers
 "$KICAD_PY" generator/route.py somite-left.kicad_pcb somite-left-routed.kicad_pcb
 "$KICAD_PY" generator/check_wiring.py somite-left-routed.kicad_pcb
 kicad-cli pcb drc somite-left-routed.kicad_pcb
+
+# the right half: the same steps with "right" after the board name
+"$KICAD_PY" generator/somite_gen.py mikecinq somite-right.kicad_pcb right
+"$KICAD_PY" generator/route.py somite-right.kicad_pcb somite-right-routed.kicad_pcb
+"$KICAD_PY" generator/check_wiring.py somite-right-routed.kicad_pcb right
 ```
 
 `somite_gen.py` places every part and draws the key, column, row and controller wiring by rule. `route.py` routes the
-remaining links (the rows, the sensor and the power lines) with the Java build of
-[Freerouting](https://github.com/freerouting/freerouting) 2.5.0. It needs KiCad 10 and a Java runtime.
+remaining links with the Java build of [Freerouting](https://github.com/freerouting/freerouting) 2.5.0: on the left
+half the rows, the sensor and the power lines, on the right half the sensor and power lines only. It needs KiCad 10
+and a Java runtime.
+
+The right half is the left half's layout mirrored, but its parts are not: the switches fit their footprint only one
+way, and the controller stays on top with its USB-C port at the back. Its D0-D6 pads then face the board edge, so
+the wiring for them runs under the controller on the bottom layer, and the right half has its own pin assignment
+([`firmware/somite_right.overlay`](./firmware/somite_right.overlay)).
 
 Two checks follow. `check_wiring.py` follows every key from its switch through its diode to the controller pin it
-reaches, and compares that with the key matrix in [`firmware/somite.dtsi`](./firmware/somite.dtsi) (ZMK). KiCad's
+reaches, and compares that with the key matrix in [`firmware/somite.dtsi`](./firmware/somite.dtsi) (ZMK) and the
+half's overlay. KiCad's
 design check measures the board against [`generator/jlc-2layer.kicad_dru`](./generator/jlc-2layer.kicad_dru),
 manufacturing rules from JLCPCB's published 2-layer limits, which the generator writes beside every board.
 
