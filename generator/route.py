@@ -49,7 +49,8 @@ dsn, ses = os.path.join(work, 'board.dsn'), os.path.join(work, 'board.ses')
 fb = load(); fenced = fence(fb)                 # the fenced copy is only for the router; the saved board has no fences
 assert pcbnew.ExportSpecctraDSN(fb, dsn), 'DSN export failed'
 b = load()
-# one optimiser thread, so the same board in gives the same routing out
+# one optimiser thread, so the same board file in gives the same routing out (two separately written copies of one
+# board can still route differently)
 r = subprocess.run([JAVA, '-Djava.awt.headless=true', '--enable-final-field-mutation=ALL-UNNAMED', '-jar', JAR,
                     '-de', dsn, '-do', ses, '-mp', os.environ.get('ROUTE_PASSES', '120'), '-mt', '1', '--gui.enabled=false',
                     '--router.copperToEdgeClearanceUm=500', '--usage_and_diagnostic_data.disable_analytics=true'],
