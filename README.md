@@ -77,6 +77,7 @@ build:
 - [unspecworks/delta-omega](https://github.com/unspecworks/delta-omega), which Somite is built from
 - [GEIGEIGEIST/TOTEM](https://github.com/GEIGEIGEIST/TOTEM)
 - [mikeholscher/zmk-config-mikecinq](https://github.com/mikeholscher/zmk-config-mikecinq)
+- [snsten/Klein](https://github.com/snsten/Klein)
 - [pashutk/Cherry_MX_ULP](https://github.com/pashutk/Cherry_MX_ULP)
 - [zmk-rgbled-widget](https://github.com/caksoylar/zmk-rgbled-widget)
 - [infused-kim/kb_ergogen_fp](https://github.com/infused-kim/kb_ergogen_fp)
