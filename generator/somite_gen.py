@@ -215,25 +215,37 @@ class Gen:
         # reset button on the back edge, over the inner column, pushed from the back (as stock)
         rst = self.place(self.load('RST1'), 'SW_RST1', M(4 * self.px + 1.0), top + 1.96)
         for pd in rst.Pads(): pd.SetNet(self.net('RST' if pd.GetNumber() in ('1', '3') else 'GND'))
-        # magnetic sensor (omnipolar Hall switch, SOT-23) and its 0.1 uF capacitor; final spot follows the case magnet.
-        # The three parts keep the same arrangement on both halves (mirroring their places alone would cross the
-        # sensor's output over its supply); on the right half the group fills the same span, mirrored.
-        g = 4 * self.px - 8.0 if self.s > 0 else -(4 * self.px - 3.77)
-        h = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Package_TO_SOT_SMD.pretty'), 'SOT-23'), 'U2',
-                       g + 3.0, top + 2.2)
+        # magnetic sensor (omnipolar Hall switch, SOT-23) and its 0.1 uF capacitor. A magnet in the other half trips it
+        # when the halves are stacked. The left sensor sits 5 mm left of the inner column's centre line and 2.7 mm in
+        # from the back edge; the right half's magnet sits at that spot, mirrored. The left half's magnet sits 12.5 mm
+        # toward the controller and 1 mm toward the front of the left sensor, and the right sensor meets it there:
+        # at that spot, mirrored. The three parts keep the same arrangement on both halves (mirroring their places
+        # would cross the sensor's output over its supply): capacitor and pull-up sit beside the sensor as on the left.
+        hx, hy = 4 * self.px - 5.0, top + 2.7
+        if self.s < 0: hx, hy = M(hx + 12.5), hy + 1.0
+        g = hx - 3.0
+        h = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Package_TO_SOT_SMD.pretty'), 'SOT-23'), 'U2', hx, hy)
         for pd in h.Pads(): pd.SetNet(self.net({'1': '3V3', '2': 'HALL', '3': 'GND'}[pd.GetNumber()]))
         c = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Capacitor_SMD.pretty'), 'C_0603_1608Metric'), 'C1',
-                       g, top + 2.2, 90)
+                       g, hy, 90)
         for pd in c.Pads(): pd.SetNet(self.net('3V3' if pd.GetNumber() == '1' else 'GND'))
         # the sensor's output is open-drain: 1 MOhm pull-up to 3V3 (about 3 uA while the output is low)
         rp = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Resistor_SMD.pretty'), 'R_0603_1608Metric'), 'R1',
-                        g + 1.5, top + 4.6)
+                        g + 1.5, hy + 2.4)
         for pd in rp.Pads(): pd.SetNet(self.net('3V3' if pd.GetNumber() == '1' else 'HALL'))
-        rp.Reference().SetPosition(V(g + 1.5, top + 5.8))     # label below, clear of the sensor's outline
+        rp.Reference().SetPosition(V(g + 1.5, hy + 3.6))     # label below, clear of the sensor's outline
         pad = lambda fp, n: next(p.GetPosition() for p in fp.Pads() if p.GetNumber() == n)
         P = lambda v: (pcbnew.ToMM(v.x), pcbnew.ToMM(v.y))
         self.track([P(pad(rp, '2')), P(pad(h, '2'))], 'HALL')
         self.track([P(pad(rp, '1')), P(pad(c, '1'))], '3V3')
+        # the capacitor's loop, short and fixed: the sensor's supply pad down the gap between the two parts to the
+        # capacitor's 3V3 pad, and its ground pad over the top of the sensor to the capacitor's other pad (left to the
+        # autorouter, the supply link can leave between the capacitor's pads, necked below the 0.15 mm minimum width)
+        (s1x, s1y), (c1x, c1y) = P(pad(h, '1')), P(pad(c, '1'))
+        self.track([(s1x, s1y), (hx - 1.9, s1y), (hx - 2.1, s1y + 0.2), (hx - 2.1, c1y), (c1x, c1y)], '3V3')
+        (s3x, s3y), (c2x, c2y) = P(pad(h, '3')), P(pad(c, '2'))
+        self.track([(s3x, s3y), (s3x, hy - 1.25), (s3x - 0.4, hy - 1.65), (c2x + 0.4, hy - 1.65), (c2x, hy - 1.25),
+                    (c2x, c2y)], 'GND')
         # BAT+ and RST reach the controller's underside pads, which sit half across the edge of the window cut
         # beneath it: on the bottom layer, ending inside each pad's ring 0.55 mm short of the window edge
         ux, uy = cx, top + 10.9
