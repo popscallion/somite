@@ -169,9 +169,20 @@ class Gen:
     # outside the openings along the back but 0.5 mm inside them up each step between columns, so the two outlines
     # crossed at every step and left the case slivers of wall there. The rule is saved in the board (board_geometry.py
     # exports it), so a case built with other openings can tell.
+    # In front of each column's front key the edge is the openings shrunk by the case's clearance around the board (GAP),
+    # so the case's wall round the board there is the opening's own wall: drawn from the key cells, the edge ran 0.5 mm
+    # inside the openings, the case's pocket wall 0.15 mm inside them, too thin to leave between the two, and the case took
+    # the pocket out to the openings instead, letting the board slide 0.5 mm forward rather than 0.35.
+    # Where the inboard thumb key's opening meets the controller tower's front edge from in front (the tower ends 0.5 mm
+    # past the battery, wherever the stagger puts that key), the board reaches under the opening's outer back corner by SEAT
+    # too, to where the opening's straight side begins (tower_corner).
     KEYCAP = (17.5, 16.5)        # keycap footprint (x, y), centred on the switch
     CAP_CLEAR, CAP_R_OUT, CAP_R_IN, SEAT = 0.75, 1.5, 0.75, 0.46
+    GAP = 0.35                   # the case's clearance around the board, each side
     ACC = 0.002                  # arc tolerance for the whole outline, well under SEAT's 0.01 mm over the minimum
+    JOIN = 0.5                   # how far a rectangle reaches into the one it joins (joins overlap; edges never only touch)
+    FRONT_CUT = 1.0              # the key cells give way to the front edge this far past a front key's centre: more than the
+                                 # corner rounding (0.8), which the cut cells get before the front edge joins
 
     def rect_set(self, rects):
         ps = pcbnew.SHAPE_POLY_SET()
@@ -205,22 +216,88 @@ class Gen:
         grown.BooleanIntersection(self.rect_set(zone)); grown.Simplify()
         return grown
 
+    def front_edge(self, keys):
+        """The board in front of each column's front key: the openings shrunk by GAP, within the column's strip in front of
+        that key's centre (sides as its key cells, the outer columns' as the openings less GAP); and the strips from FRONT_CUT
+        past those centres, where the key cells give way to it."""
+        inner = self.openings(keys)
+        inner.Deflate(MM(self.GAP), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(self.ACC)); inner.Simplify()
+        front = {}
+        for (c, r, x, y) in keys:
+            if c not in front or y > front[c][1]: front[c] = (x, y)
+        zone, past = [], []
+        lft, rgt = (0 if self.s > 0 else 5), (5 if self.s > 0 else 0)
+        side = self.KEYCAP[0] / 2 + self.CAP_CLEAR - self.GAP       # the openings' outer side, less GAP
+        for c, (x, y) in front.items():
+            x0, _, x1, _ = self.cell(c, x, y)
+            # at an outer column the board follows the opening round its front corner and down its side to the key's centre,
+            # then steps square back to the copper side: kept at the copper side, the case's pocket left the opening's front
+            # tangentially at the corner, a junction the top's chamfer folded on
+            z0, z1 = (x - side if c == lft else x0), (x + side if c == rgt else x1)
+            zone.append((z0, y, z1, y + 100.0)); past.append((z0, y + self.FRONT_CUT, z1, y + 100.0))
+        inner.BooleanIntersection(self.rect_set(zone)); inner.Simplify()
+        return inner, self.rect_set(past)
+
+    def tower_corner(self, keys):
+        """The board under the inboard thumb key's opening's outer back corner, from the key cell's outer side to the
+        opening's straight outer side plus SEAT, from the tower's front edge to where that straight side begins: the
+        board's edge then crosses the opening square there, and runs SEAT outside it round the corner."""
+        x, y = next((x, y) for (c, r, x, y) in keys if c == 5)
+        cx0, _, cx1, _ = self.cell(5, x, y)
+        half_x = self.KEYCAP[0] / 2 + self.CAP_CLEAR
+        arc_end = y - (self.KEYCAP[1] / 2 + self.CAP_CLEAR - self.CAP_R_OUT)
+        if self.tower_front >= arc_end: return pcbnew.SHAPE_POLY_SET()
+        if self.s > 0: rect = (cx1 - self.JOIN, self.tower_front - self.JOIN, x + half_x + self.SEAT, arc_end)
+        else: rect = (x - half_x - self.SEAT, self.tower_front - self.JOIN, cx0 + self.JOIN, arc_end)
+        return self.rect_set([rect])
+
+    FILLET_MAX = 0.2             # mm2: the most an inside corner's 0.8 mm rounding adds (0.14 at a square corner)
+    FILLET_MIN = 0.002           # mm2: less is the rounding's own noise along an arc (up to 0.0002 measured), not an inside
+                                 # corner's fillet (a 150-degree corner's adds 0.004; a flatter one's lies under 0.02 mm deep)
+
+    def joins(self, plain):
+        """Why the board is not one piece by its own shapes, or None: more than one outline, a hole, or the inside rounding
+        adding more than a corner's fillet anywhere (a gap it closes). The rounding had been closing the routing channel
+        beside the tower (1.1 mm) and, on one stagger, a 0.55 mm gap at the tower's front; the square-corner fallback would
+        have left both open."""
+        if plain.OutlineCount() != 1 or plain.HoleCount(0): return f'{plain.OutlineCount()} outlines, {plain.HoleCount(0)} holes'
+        r, acc, RND = MM(0.8), MM(self.ACC), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS
+        c = pcbnew.SHAPE_POLY_SET(plain); c.Inflate(r, RND, acc); c.Simplify(); c.Deflate(r, RND, acc); c.Simplify()
+        c.BooleanSubtract(plain); c.Simplify()
+        big = max((c.Outline(i).Area() / 1e12 for i in range(c.OutlineCount())), default=0.0)
+        return f'the rounding fills {big:.2f} mm2 in one place (a gap)' if big > self.FILLET_MAX else None
+
     def add_outline(self, keys):
         props = self.b.GetProperties()
         props['somite_keycap_openings'] = json.dumps({'keycap': list(self.KEYCAP), 'clear': self.CAP_CLEAR,
-                                                     'r_out': self.CAP_R_OUT, 'r_in': self.CAP_R_IN, 'seat': self.SEAT})
+                                                     'r_out': self.CAP_R_OUT, 'r_in': self.CAP_R_IN, 'seat': self.SEAT,
+                                                     'gap': self.GAP})
         self.b.SetProperties(props)
-        ps, back = self.rect_set(self.outline), self.back_edge(keys)
+        # in front of the front keys the key cells give way to the openings shrunk by GAP (the cells' square corners at a
+        # step stood 0.03 mm past the openings' 1.15 mm corners there, the case's pocket past the opening)
+        (front, past), ps = self.front_edge(keys), self.rect_set(self.outline)
+        ps.BooleanSubtract(past); ps.Simplify()
+        back = self.back_edge(keys); back.BooleanAdd(self.tower_corner(keys)); back.BooleanAdd(front); back.Simplify()
         plain = pcbnew.SHAPE_POLY_SET(ps); plain.BooleanAdd(back); plain.Simplify()
+        why = self.joins(plain)
+        if why: raise SystemExit(f'board outline not one piece by its shapes: {why}')
         r, acc, RND = MM(0.8), MM(self.ACC), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS
         ps.Inflate(r, RND, acc); ps.Simplify(); ps.Deflate(r, RND, acc); ps.Simplify()   # round the inside corners
         ps.Deflate(r, RND, acc); ps.Simplify(); ps.Inflate(r, RND, acc); ps.Simplify()   # and the outside ones
-        # the back edge joins after the outside corners are rounded: its own outside corners are the openings' grown
-        # (1.96 mm), and where it meets the outer column's side the corner stays square, so the case's ledge over the back
-        # edge ends square against the keycap opening there; rounded, the ledge tapered along the opening's corner under
-        # its 0.8 mm minimum for almost a millimetre. The inside corners it makes, at each step's foot, are rounded after.
+        # the edges drawn from the openings (back, tower corner, front) join after the cells' outside corners are rounded:
+        # their own outside corners are the openings' (grown 1.96 mm, shrunk 1.15), and where one meets an outer side the
+        # corner stays square, so the case's walls part square: at the back the ledge over the board ends square against the
+        # opening (rounded, it tapered under its 0.8 mm minimum for almost a millimetre); at the front the pocket leaves the
+        # opening's side square. The inside corners they make are rounded after.
         ps.BooleanAdd(back); ps.Simplify()
-        ps.Inflate(r, RND, acc); ps.Simplify(); ps.Deflate(r, RND, acc); ps.Simplify()
+        # the inside corners these make get the fillets a rounding adds, and only those: rounding the whole outline again
+        # redrew every arc from the openings, leaving points 1-80 nm apart that KiCad reads as the outline crossing itself
+        c = pcbnew.SHAPE_POLY_SET(ps); c.Inflate(r, RND, acc); c.Simplify(); c.Deflate(r, RND, acc); c.Simplify()
+        c.BooleanSubtract(ps); c.Simplify()
+        for i in range(c.OutlineCount()):
+            if c.Outline(i).Area() / 1e12 > self.FILLET_MIN:
+                f = pcbnew.SHAPE_POLY_SET(); f.AddOutline(c.Outline(i)); ps.BooleanAdd(f)
+        ps.Simplify()
         if ps.IsSelfIntersecting() or ps.OutlineCount() != 1:
             print('outline rounding failed; using square corners'); ps = plain
         s = pcbnew.PCB_SHAPE(self.b); s.SetShape(pcbnew.SHAPE_T_POLY); s.SetPolyShape(ps)
@@ -318,9 +395,17 @@ class Gen:
         (r3x, r3y), (r1x, r1y), (_, byc) = P(pad(rst, '3')), P(pad(rst, '1')), P(rst.GetPosition())
         self.track([(r3x, r3y), (r3x + 1.125, byc), (r1x - 1.125, byc), (r1x, r1y)], 'RST')
         self.u = u
-        for (a, y0, b, y1) in ((x0 - 0.8, top, x1, self.battery[3] + 0.5),
+        # the tower reaches over the routing channel into the inner column's key cells (JOIN), so the board is one piece by
+        # its rectangles, not by the corner rounding closing the channel (it did, 1.1 mm wide; the square-corner fallback
+        # would have left a slot)
+        self.tower_front = self.battery[3] + 0.5
+        for (a, y0, b, y1) in ((4 * self.px + self.px / 2 - self.JOIN, top, x1, self.tower_front),
                                (4 * self.px - 10.5, top, x0, max(self.stag[3], self.stag[4]) - 8.96 + 1.0)):
             self.outline.append((a, y0, b, y1) if self.s > 0 else (-b, y0, -a, y1))
+        # and over the gap between its front edge and the inboard thumb key's cell, where the stagger leaves one (ergonaut:
+        # 0.55 mm, closed only by the rounding); where they overlap already this adds nothing
+        cx0, cy0, cx1, _ = self.cell(5, t3[2], t3[3])
+        self.outline.append((cx0, min(self.tower_front, cy0) - self.JOIN, cx1, max(self.tower_front, cy0) + self.JOIN))
 
     # ---- column links to the controller -----------------------------------------------------------------
     LANE = [6.2, 6.87, 7.54, 8.21]     # bus lanes for C1-C4, mm below each column's bottom-row key
@@ -442,7 +527,17 @@ class Gen:
         print(f'tower rises {self.tower_bump:.1f} mm above the keys; battery pocket {self.battery}')
         return keys
 
+def selftest():
+    """The outline's join check shown a planted fault: two cells with the old 1.1 mm channel between them fail, overlapping
+    they pass. Run: "$KICAD_PY" generator/somite_gen.py --selftest"""
+    g = Gen.__new__(Gen)
+    gap = Gen.joins(g, Gen.rect_set(g, [(0, 0, 10, 20), (11.1, 0, 20, 20), (0, 20, 20, 30)]))
+    ok = Gen.joins(g, Gen.rect_set(g, [(0, 0, 10.5, 20), (10, 0, 20, 20), (0, 19.5, 20, 30)]))
+    print('joins: a 1.1 mm channel fails:', bool(gap), gap, '| overlapping cells pass:', ok is None)
+    sys.exit(0 if gap and ok is None else 1)
+
 if __name__ == '__main__':
+    if sys.argv[1] == '--selftest': selftest()
     preset, out = sys.argv[1], sys.argv[2]
     half = sys.argv[3] if len(sys.argv) > 3 else 'left'
     assert half in ('left', 'right'), 'half must be left or right'
