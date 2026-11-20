@@ -107,13 +107,15 @@ class Gen:
         # board area for this key: the whole key cell between neighbours; at the outer edges, copper + 0.55 mm
         # (the stock rule is 0.5 mm copper-to-edge). Top: the row via reaches y - 8.41. The switch is not mirrored on the
         # right half, so there its copper still reaches 7.475 mm to its left and 7.4 mm to its right.
-        # At the back (the USB side) the edge is copper + 1.05 mm: the keycap openings stop just past the key cells, and the
-        # extra 0.5 mm leaves the case a ledge over the board's back edge at least 0.8 mm wide (its printed minimum) to hold
-        # it down by, instead of a 0.3 mm one.
-        edge, back, lft, rgt = 0.55, 1.05, (0 if self.s > 0 else 5), (5 if self.s > 0 else 0)
-        self.outline.append((x - (7.475 + edge if c == lft else self.px / 2), y - (8.41 + back),
-                             x + (7.4 + edge if c == rgt else self.px / 2), y + self.py / 2))
+        # (Behind the back row the edge is drawn from the keycap openings instead: add_outline.)
+        self.outline.append(self.cell(c, x, y))
         return col, row
+
+    EDGE = 0.55                  # copper to board edge at the outer sides and the back (the stock rule is 0.5)
+    def cell(self, c, x, y):
+        lft, rgt = (0 if self.s > 0 else 5), (5 if self.s > 0 else 0)
+        return (x - (7.475 + self.EDGE if c == lft else self.px / 2), y - (8.41 + self.EDGE),
+                x + (7.4 + self.EDGE if c == rgt else self.px / 2), y + self.py / 2)
 
     # The switch's two contacts are soldered from below against half-holes on the edge of its slot. Delta Omega's pads
     # leave a 0.1 mm ring; these grow away from the slot to give the iron more copper, holes unmoved. Measured against
@@ -160,16 +162,65 @@ class Gen:
                            f'R{r+1}', pcbnew.B_Cu)
 
     # ---- outline ----------------------------------------------------------------------------------------
-    def add_outline(self):
+    # The case's keycap openings: each keycap's footprint plus CAP_CLEAR, square, then the outside corners rounded
+    # CAP_R_OUT and the inside ones CAP_R_IN. Behind the back row of keys the board's edge is these openings grown by SEAT,
+    # so the case holds the board down on a ledge of one width all along the back: SEAT plus the case's 0.35 mm clearance
+    # around the board is 0.81 mm, over the 0.8 mm printed minimum. Drawn from the key cells instead, the edge ran 0.46 mm
+    # outside the openings along the back but 0.5 mm inside them up each step between columns, so the two outlines
+    # crossed at every step and left the case slivers of wall there. The rule is saved in the board (board_geometry.py
+    # exports it), so a case built with other openings can tell.
+    KEYCAP = (17.5, 16.5)        # keycap footprint (x, y), centred on the switch
+    CAP_CLEAR, CAP_R_OUT, CAP_R_IN, SEAT = 0.75, 1.5, 0.75, 0.46
+    ACC = 0.002                  # arc tolerance for the whole outline, well under SEAT's 0.01 mm over the minimum
+
+    def rect_set(self, rects):
         ps = pcbnew.SHAPE_POLY_SET()
-        for (x0, y0, x1, y1) in self.outline:
+        for (x0, y0, x1, y1) in rects:
             ps.NewOutline()
             for (x, y) in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)): ps.Append(MM(x), MM(y))
-        ps.Simplify()
-        plain = ps.CloneDropTriangulation() if hasattr(ps, 'CloneDropTriangulation') else pcbnew.SHAPE_POLY_SET(ps)
-        r, acc, RND = MM(0.8), MM(0.01), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS
+        ps.Simplify(); return ps
+
+    def openings(self, keys):
+        hx, hy = self.KEYCAP[0] / 2 + self.CAP_CLEAR, self.KEYCAP[1] / 2 + self.CAP_CLEAR
+        caps = self.rect_set([(x - hx, y - hy, x + hx, y + hy) for (_, _, x, y) in keys])   # square: rectangles grown
+        RND, acc, out = pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(self.ACC), pcbnew.SHAPE_POLY_SET()
+        for i in range(caps.OutlineCount()):                 # each opening on its own, as the case cuts them
+            assert caps.HoleCount(i) == 0, 'a keycap opening with a hole'
+            q = pcbnew.SHAPE_POLY_SET(); q.AddOutline(caps.Outline(i))
+            q.Deflate(MM(self.CAP_R_OUT), RND, acc); q.Simplify(); q.Inflate(MM(self.CAP_R_OUT), RND, acc); q.Simplify()
+            q.Inflate(MM(self.CAP_R_IN), RND, acc); q.Simplify(); q.Deflate(MM(self.CAP_R_IN), RND, acc); q.Simplify()
+            out.BooleanAdd(q)
+        out.Simplify(); return out
+
+    def back_edge(self, keys):
+        """The board behind the back row: the openings grown by SEAT, within each finger column's own strip behind its
+        back key's centre (sides as its key cells, so the outer columns keep their copper-derived sides)."""
+        grown = self.openings(keys)
+        grown.Inflate(MM(self.SEAT), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(self.ACC)); grown.Simplify()
+        zone = []
+        for (c, r, x, y) in keys:
+            if r == 0 and c < 5:
+                x0, _, x1, _ = self.cell(c, x, y)
+                zone.append((x0, y - 100.0, x1, y))
+        grown.BooleanIntersection(self.rect_set(zone)); grown.Simplify()
+        return grown
+
+    def add_outline(self, keys):
+        props = self.b.GetProperties()
+        props['somite_keycap_openings'] = json.dumps({'keycap': list(self.KEYCAP), 'clear': self.CAP_CLEAR,
+                                                     'r_out': self.CAP_R_OUT, 'r_in': self.CAP_R_IN, 'seat': self.SEAT})
+        self.b.SetProperties(props)
+        ps, back = self.rect_set(self.outline), self.back_edge(keys)
+        plain = pcbnew.SHAPE_POLY_SET(ps); plain.BooleanAdd(back); plain.Simplify()
+        r, acc, RND = MM(0.8), MM(self.ACC), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS
         ps.Inflate(r, RND, acc); ps.Simplify(); ps.Deflate(r, RND, acc); ps.Simplify()   # round the inside corners
         ps.Deflate(r, RND, acc); ps.Simplify(); ps.Inflate(r, RND, acc); ps.Simplify()   # and the outside ones
+        # the back edge joins after the outside corners are rounded: its own outside corners are the openings' grown
+        # (1.96 mm), and where it meets the outer column's side the corner stays square, so the case's ledge over the back
+        # edge ends square against the keycap opening there; rounded, the ledge tapered along the opening's corner under
+        # its 0.8 mm minimum for almost a millimetre. The inside corners it makes, at each step's foot, are rounded after.
+        ps.BooleanAdd(back); ps.Simplify()
+        ps.Inflate(r, RND, acc); ps.Simplify(); ps.Deflate(r, RND, acc); ps.Simplify()
         if ps.IsSelfIntersecting() or ps.OutlineCount() != 1:
             print('outline rounding failed; using square corners'); ps = plain
         s = pcbnew.PCB_SHAPE(self.b); s.SetShape(pcbnew.SHAPE_T_POLY); s.SetPolyShape(ps)
@@ -386,7 +437,7 @@ class Gen:
         self.wire_columns(keys); self.wire_rows(keys)
         self.add_tower(keys)
         self.wire_column_bus()
-        self.add_outline()
+        self.add_outline(keys)
         pcbnew.SaveBoard(out, self.b)
         print(f'tower rises {self.tower_bump:.1f} mm above the keys; battery pocket {self.battery}')
         return keys
