@@ -107,8 +107,11 @@ class Gen:
         # board area for this key: the whole key cell between neighbours; at the outer edges, copper + 0.55 mm
         # (the stock rule is 0.5 mm copper-to-edge). Top: the row via reaches y - 8.41. The switch is not mirrored on the
         # right half, so there its copper still reaches 7.475 mm to its left and 7.4 mm to its right.
-        edge, lft, rgt = 0.55, (0 if self.s > 0 else 5), (5 if self.s > 0 else 0)
-        self.outline.append((x - (7.475 + edge if c == lft else self.px / 2), y - (8.41 + edge),
+        # At the back (the USB side) the edge is copper + 1.05 mm: the keycap openings stop just past the key cells, and the
+        # extra 0.5 mm leaves the case a ledge over the board's back edge at least 0.8 mm wide (its printed minimum) to hold
+        # it down by, instead of a 0.3 mm one.
+        edge, back, lft, rgt = 0.55, 1.05, (0 if self.s > 0 else 5), (5 if self.s > 0 else 0)
+        self.outline.append((x - (7.475 + edge if c == lft else self.px / 2), y - (8.41 + back),
                              x + (7.4 + edge if c == rgt else self.px / 2), y + self.py / 2))
         return col, row
 
