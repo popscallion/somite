@@ -1,27 +1,45 @@
 # Somite
 
-A thin wireless 36-key split keyboard with ultra-low-profile switches, derived from
-[Delta Omega](https://github.com/unspecworks/delta-omega) by unspecworks.
+A thin wireless 36-key split keyboard with ultra-low-profile switches. Its design is derived from
+[Delta Omega](https://github.com/unspecworks/delta-omega) by unspecworks: see [Origins](#origins).
 
 > [!WARNING]
 > Somite is a work in progress and has not been built or ordered yet. The board is generated and checked; the case
 > has not been redesigned. Do not build from this repository yet.
 
 
-## How it differs from Delta Omega
+## Design
 
-- 36 keys: 3×5 plus three thumb keys a side. The thumb row reaches one key further inboard, with no splay.
+- 36 keys: 3×5 plus three thumb keys a side, under the index and inner columns and one column further in, with no
+  splay. Keys sit 18 mm apart across and 17 mm apart down (Choc spacing).
+- Switches: Kailh PG1316S or Cherry MX ULP; one footprint takes either.
 - Column stagger set by a preset: mikecinq's stagger by default, plus ortholinear and a steeper Ergonaut-like one.
   The board's placement and wiring follow the preset.
-- 18 mm key spacing.
 - The controller (Seeed XIAO nRF52840) and the battery sit in a tower beside the thumb keys, USB-C at the back.
 - No power switch: a magnetic (Hall-effect) sensor puts each half to sleep when the halves are stacked together and
   wakes it when they are pulled apart (ZMK soft-off).
 - Each key's diode is its own SOD-123 part, so the board can be factory-assembled.
 - Battery: a protected 301230 cell (about 110 mAh).
 
-Unchanged: the switch support (Kailh PG1316S or Cherry MX ULP, one footprint takes both) and Delta Omega's switch,
-controller, reset-button and battery-pad footprints.
+
+## Origins
+
+Somite started from a copy of Delta Omega's repository, and its history begins with Delta Omega's. Delta Omega's own
+files that Somite no longer uses (its PCB and Gerber files, case, build guides and photos) have since been removed;
+the history keeps them, and [Delta Omega's repository](https://github.com/unspecworks/delta-omega) has them too.
+
+These parts of Somite still come from Delta Omega:
+
+- The footprints for the switch, the controller, the reset button and the battery pads, kept in
+  [`generator/footprints/`](./generator/footprints/). The generator changes some of them as it places them: it removes
+  the switch's diode pads, since each diode is a separate part, enlarges the switch's two contact pads so they are
+  easier to solder, and spreads the battery pads apart so the battery's bare leads cannot touch.
+- The board's design settings: two copper layers, the stackup and the solder-mask expansion.
+- The wiring drawn for each key, and the left half's row and column pins on the controller.
+
+Two of those footprints are linked to MIT-licensed projects: the reset button's comes from ceoloide/ergogen-footprints,
+and the switch's partly matches one in pashutk/Cherry_MX_ULP in shape. [`NOTICE.md`](./NOTICE.md) carries both
+notices.
 
 
 ## The board generator
@@ -42,7 +60,10 @@ kicad-cli pcb drc somite-left-routed.kicad_pcb
 "$KICAD_PY" generator/check_wiring.py somite-right-routed.kicad_pcb right
 ```
 
-`somite_gen.py` places every part and draws the key, column, row and controller wiring by rule. `route.py` routes the
+`somite_gen.py` places every part and draws the key, column, row and controller wiring by rule. It takes the switch,
+controller, reset-button and battery-pad footprints from [`generator/footprints/`](./generator/footprints/), the rest
+from KiCad's own libraries, and copies the board's design settings from
+[`generator/board-settings.kicad_pcb`](./generator/board-settings.kicad_pcb). `route.py` routes the
 remaining links with the Java build of [Freerouting](https://github.com/freerouting/freerouting) 2.5.0: on the left
 half the rows, the sensor and the power lines, on the right half the sensor and power lines only. It needs KiCad 10
 and a Java runtime.
@@ -59,22 +80,12 @@ design check measures the board against [`generator/jlc-2layer.kicad_dru`](./gen
 manufacturing rules from JLCPCB's published 2-layer limits, which the generator writes beside every board.
 
 
-## Delta Omega's original design
-
-The guides, case, PCB files and photos in this repository are still Delta Omega's and describe its original 34-key
-build:
-
-- [Getting Started](./docs/GETTING_STARTED.md), [Bill of Materials](./docs/BOM.md), [Build Guides](./docs/BUILD_GUIDES.md)
-- [PCB](./pcb/README.md), [Case](./case/README.md)
-- [Gallery](./gallery/README.md), [Prototype Gallery](./images/README.md)
-- [ZMK Keyboard Module](https://github.com/unspecworks/zmk-keyboard-delta-omega),
-  [Pre-conf ZMK Config](https://github.com/unspecworks/zmk-delta-omega)
-- [Delta ULP Keycap](https://github.com/unspecworks/delta-ulp-keycap), [Video](https://youtu.be/UktrqN3MlLI)
-
-
 ## Acknowledgments and Inspirations
 
-- [unspecworks/delta-omega](https://github.com/unspecworks/delta-omega), which Somite is built from
+- [unspecworks/delta-omega](https://github.com/unspecworks/delta-omega), which Somite is derived from, with its
+  [ZMK keyboard module](https://github.com/unspecworks/zmk-keyboard-delta-omega),
+  [ZMK config](https://github.com/unspecworks/zmk-delta-omega),
+  [Delta ULP keycap](https://github.com/unspecworks/delta-ulp-keycap) and [build video](https://youtu.be/UktrqN3MlLI)
 - [GEIGEIGEIST/TOTEM](https://github.com/GEIGEIGEIST/TOTEM)
 - [mikeholscher/zmk-config-mikecinq](https://github.com/mikeholscher/zmk-config-mikecinq)
 - [snsten/Klein](https://github.com/snsten/Klein)
@@ -93,5 +104,6 @@ own risk**, and note that no warranties or guarantees are provided.
 
 ## License
 
-Somite is a modified version of Delta Omega and, like it, is licensed under [CERN-OHL-W-2.0](./LICENSE.md).
-[`NOTICE.md`](./NOTICE.md) lists the modifications, with dates.
+Somite is derived from Delta Omega and, like it, is licensed under [CERN-OHL-W-2.0](./LICENSE.md).
+[`NOTICE.md`](./NOTICE.md) lists what comes from Delta Omega, every change with its date, and the MIT notices for two
+of the footprints.

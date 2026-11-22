@@ -2,8 +2,13 @@
 
 Run with KiCad's own Python (it carries the pcbnew module):
   "$KICAD_PY" generator/somite_gen.py PRESET OUT.kicad_pcb [left|right]      (left by default)
-The switch, controller and reset footprints come from Delta Omega's tested left board (pcb/), so the parts that
-are known to work are reused unchanged, except that each key's diode becomes its own SOD-123 part.
+The switch, controller, reset-button and battery-pad footprints, the per-key wiring, the left half's row and column
+pins and the board's design settings come from Delta Omega's tested left board (rev 4, hand-solder), so the parts that
+are known to work are reused. The footprints are kept unchanged in footprints/somite.pretty (footprints/README.md says
+where each came from and under which licence), and the design settings in board-settings.kicad_pcb, a board with
+nothing else on it. The generator changes some of them as it places them: each key's diode becomes its own SOD-123
+part, so the switch's diode pads are removed; the switch's contact pads are enlarged; the battery pads are spread
+apart. "Stock" in the comments below means that Delta Omega board, which the repository's history keeps.
 
 The right half is the left half's layout mirrored, but no part is: a switch fits its footprint only one way round,
 and the controller stays on top with its USB port at the back. So on the right half the controller's D0-D6 pads face
@@ -13,8 +18,12 @@ import json, os, shutil, sys
 import pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(HERE)
-STOCK = os.path.join(REPO, 'pcb', 'delta-omega-rev4-handsolder-left.kicad_pcb')
+FPLIB = os.path.join(HERE, 'footprints', 'somite.pretty')       # the footprints kept from the stock board
+SETTINGS = os.path.join(HERE, 'board-settings.kicad_pcb')       # the stock board's design settings, on an empty board
+# The kept footprints, by the library name each carried on the stock board and still carries on the boards written
+# here; each is the file in FPLIB named after the part after the colon.
+KEPT = {'switch': 'Button_Switch_Keyboard:GENERIC_ULP_HANDSOLDER', 'controller': 'Module:XIAO-nRF52840',
+        'reset': 'ceoloide:reset_switch_smd_side', 'battery': 'simple_tht_fp'}
 KLIB = '/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints'
 MM = pcbnew.FromMM
 W = 0.2                      # signal track width, as stock
@@ -29,8 +38,9 @@ class Gen:
         p = cfg['presets'][preset]
         self.px, self.py = cfg['pitch_x'], cfg['pitch_y']
         self.stag, self.indrop = p['stagger'], p['inboard_thumb_drop']
-        src = pcbnew.LoadBoard(STOCK)
-        # A fresh board with the stock design rules (emptying the stock board breaks KiCad 10's Python iterators).
+        src = pcbnew.LoadBoard(SETTINGS)
+        # A fresh board with the stock design settings: two copper layers, the stackup, 0.05 mm solder-mask expansion,
+        # KiCad's defaults otherwise (the stackup cannot be set from KiCad's Python, so it is copied from a board).
         self.b = pcbnew.NewBoard(out)
         self.b.SetDesignSettings(src.GetDesignSettings()); self.b.SetCopperLayerCount(2)
         # the board-wide minimums from JLC's 2-layer limits (the stock board's minimum clearance was 0); the finer
@@ -42,10 +52,10 @@ class Gen:
                      'm_MinSilkTextThickness': 0.15}.items():
             setattr(ds, k, MM(v))
         ds.m_TentViasFront = ds.m_TentViasBack = True    # vias sit under the controller, beside its underside pads
-        tpl = {f.GetReference(): f for f in src.GetFootprints()}
-        self.keep = {}                                           # stock footprints, copied fresh for each use
-        for k in ('SW16', 'MCU2', 'RST1', 'TH1'):
-            f = pcbnew.FOOTPRINT(tpl[k]); f.SetOrientationDegrees(0); self.keep[k] = f
+        self.keep = {}                                           # kept footprints, copied fresh for each use
+        for k, lib_id in KEPT.items():
+            # True: their pads and drawings keep the uuids the library holds, the same on every run
+            f = pcbnew.FootprintLoad(FPLIB, lib_id.split(':')[-1], True); f.SetFPIDAsString(lib_id); self.keep[k] = f
         self.nets = {}
         self.outline = []          # rectangles that make up the board
 
@@ -83,7 +93,7 @@ class Gen:
         return k
 
     def add_key(self, i, c, r, x, y):
-        sw = self.load('SW16')
+        sw = self.load('switch')
         for pd in list(sw.Pads()):                       # the diode moves to its own part
             q = pd.GetPosition() - sw.GetPosition()
             if pd.GetNumber() in ('4', '5') and abs(pcbnew.ToMM(q.y) + 2.65) < 0.01: sw.Remove(pd)
@@ -325,16 +335,19 @@ class Gen:
         need = 23.95 + 0.5 + self.BATTERY[1] + 0.5      # controller incl. its lower cut-out, gaps, battery
         top = min(key_top, t3_top - need)
         self.tower_bump = key_top - top                   # how far the tower rises above the keys
-        u = self.place(self.load('MCU2'), 'U1', cx, top + 10.9)
+        u = self.place(self.load('controller'), 'U1', cx, top + 10.9)
         for pd in u.Pads():
             n = (self.XIAO_PINS if self.s > 0 else self.XIAO_PINS_RIGHT).get(pd.GetNumber())
             if n: pd.SetNet(self.net(n))
+            # pad 17, under the module, keeps the net name it had on the stock board (an LED line there); nothing on
+            # this board connects to it
+            elif pd.GetNumber() == '17': pd.SetNet(self.net('L_LED_R3'))
         by0 = top + 23.95 + 0.5
         self.battery = (cx - self.BATTERY[0] / 2, by0, cx + self.BATTERY[0] / 2, by0 + self.BATTERY[1])
         r = pcbnew.PCB_SHAPE(self.b); r.SetShape(pcbnew.SHAPE_T_RECT)
         r.SetStart(V(self.battery[0], self.battery[1])); r.SetEnd(V(self.battery[2], self.battery[3]))
         r.SetLayer(pcbnew.F_Fab); r.SetWidth(MM(0.15)); self.b.Add(r)
-        bp = self.place(self.load('TH1'), 'BT1', cx, by0 + 2.0)
+        bp = self.place(self.load('battery'), 'BT1', cx, by0 + 2.0)
         # the battery's pads, spread 8 mm apart and offset 2.2 mm so its bare leads cannot touch, each marked
         for pd in bp.Pads():
             plus = pd.GetNumber() == '2'
@@ -344,7 +357,7 @@ class Gen:
             t = pcbnew.PCB_TEXT(self.b); t.SetText(text); t.SetPosition(V(x, y)); t.SetLayer(pcbnew.F_SilkS)
             t.SetTextSize(pcbnew.VECTOR2I(MM(h), MM(h))); t.SetTextThickness(MM(0.2 if h > 1 else 0.15)); self.b.Add(t)
         # reset button on the back edge, over the inner column, pushed from the back (as stock)
-        rst = self.place(self.load('RST1'), 'SW_RST1', M(4 * self.px + 1.0), top + 1.96)
+        rst = self.place(self.load('reset'), 'SW_RST1', M(4 * self.px + 1.0), top + 1.96)
         for pd in rst.Pads(): pd.SetNet(self.net('RST' if pd.GetNumber() in ('1', '3') else 'GND'))
         # magnetic sensor (omnipolar Hall switch, SOT-23) and its 0.1 uF capacitor. A magnet in the other half trips it
         # when the halves are stacked. The left sensor sits 5 mm left of the inner column's centre line and 2.7 mm in
