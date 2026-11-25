@@ -6,6 +6,7 @@ Every track the generator drew by rule is locked first, so the autorouter only a
 """
 import os, shutil, subprocess, sys, tempfile
 import pcbnew
+from somite_gen import fixed_ids
 
 src, out = sys.argv[1], sys.argv[2]
 # The Java build of Freerouting 2.5.0 (its native macOS build fails while serializing board items).
@@ -83,6 +84,7 @@ while True:
     live = [t for t in live if t not in gone]; dead += gone
 for t in dead: b.Remove(t)
 removed = len(dead)
+fixed_ids(b)                                   # the router's tracks too: the routed board written the same each time
 pcbnew.SaveBoard(out, b)
 rules = os.path.splitext(src)[0] + '.kicad_dru'                 # the manufacturing rules travel with the board
 if os.path.exists(rules): shutil.copyfile(rules, os.path.splitext(out)[0] + '.kicad_dru')

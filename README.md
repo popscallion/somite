@@ -79,6 +79,21 @@ half's overlay. KiCad's
 design check measures the board against [`generator/jlc-2layer.kicad_dru`](./generator/jlc-2layer.kicad_dru),
 manufacturing rules from JLCPCB's published 2-layer limits, which the generator writes beside every board.
 
+The same preset always gives the same board, byte for byte, routed or not: every item gets an identifier derived from
+what it is (a part's reference, a pad's place in its part, a track's place on the board), so each run writes the board
+in the same order and the router routes it the same way, and the design check names each part by its own reference.
+The generator refuses an outline its rounding can't make one clean piece rather than falling back to square corners.
+Each script checks its own checks against faults planted on purpose:
+
+```sh
+"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins and rounding, the identifiers
+"$KICAD_PY" generator/check_wiring.py --selftest    # a diode turned round and two rows swapped are both found
+```
+
+[`case/board_geometry.py`](./case/board_geometry.py) exports what the case is built around from a generated board, and
+records where it came from: this repository's commit, whether the generator, firmware or case files had changes not
+yet committed, and the board file's hash.
+
 
 ## Acknowledgments and Inspirations
 

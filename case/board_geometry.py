@@ -3,9 +3,11 @@ and the keycap-opening rule its back edge was drawn from.
 
 Run with KiCad's own Python:
   "$KICAD_PY" case/board_geometry.py BOARD.kicad_pcb OUT.json
-Coordinates in mm, KiCad's (y grows toward the front of the keyboard, away from the USB port).
+Coordinates in mm, KiCad's (y grows toward the front of the keyboard, away from the USB port). The file records where
+the board came from ('source'): this repository's commit, whether the generator, firmware or case files had changes not
+yet committed, and the board file's hash.
 """
-import json, sys
+import hashlib, json, os, subprocess, sys
 import pcbnew
 
 src, out = sys.argv[1], sys.argv[2]
@@ -32,5 +34,10 @@ geo = {
     'controller': P(fps['U1'].GetPosition()), 'reset': P(fps['SW_RST1'].GetPosition()),
     'sensor': P(fps['U2'].GetPosition()), 'keycap_openings': rule,
 }
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+git = lambda *a: subprocess.run(['git', '-C', root, *a], capture_output=True, text=True).stdout.strip()
+geo['source'] = {'commit': git('rev-parse', '--short=12', 'HEAD'),
+                 'changed': bool(git('status', '--porcelain', '--', 'generator', 'firmware', 'case')),
+                 'board_sha1': hashlib.sha1(open(src, 'rb').read()).hexdigest()[:12]}
 json.dump(geo, open(out, 'w'), indent=1)
 print(f'{len(outline)} outline points, {len(keys)} keys ->', out)

@@ -14,7 +14,7 @@ The right half is the left half's layout mirrored, but no part is: a switch fits
 and the controller stays on top with its USB port at the back. So on the right half the controller's D0-D6 pads face
 away from the keys, toward the board edge, and the wiring that reaches them is drawn by its own rules.
 """
-import json, os, shutil, sys
+import json, os, shutil, sys, uuid
 import pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,6 +25,7 @@ SETTINGS = os.path.join(HERE, 'board-settings.kicad_pcb')       # the stock boar
 KEPT = {'switch': 'Button_Switch_Keyboard:GENERIC_ULP_HANDSOLDER', 'controller': 'Module:XIAO-nRF52840',
         'reset': 'ceoloide:reset_switch_smd_side', 'battery': 'simple_tht_fp'}
 KLIB = '/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints'
+IDS = uuid.UUID('5f0c2a64-6d1e-4c6b-9d55-3a0e1b7c2f18')         # the namespace every item's identifier is derived in (fixed_ids)
 MM = pcbnew.FromMM
 W = 0.2                      # signal track width, as stock
 COLS = ['pinky', 'ring', 'middle', 'index', 'inner']
@@ -308,8 +309,8 @@ class Gen:
             if c.Outline(i).Area() / 1e12 > self.FILLET_MIN:
                 f = pcbnew.SHAPE_POLY_SET(); f.AddOutline(c.Outline(i)); ps.BooleanAdd(f)
         ps.Simplify()
-        if ps.IsSelfIntersecting() or ps.OutlineCount() != 1:
-            print('outline rounding failed; using square corners'); ps = plain
+        why = outline_fault(ps)
+        if why: raise SystemExit(f'board outline rounding failed: {why}')
         s = pcbnew.PCB_SHAPE(self.b); s.SetShape(pcbnew.SHAPE_T_POLY); s.SetPolyShape(ps)
         s.SetLayer(pcbnew.Edge_Cuts); s.SetWidth(MM(0.1)); s.SetFilled(False); self.b.Add(s)
 
@@ -536,18 +537,67 @@ class Gen:
         self.add_tower(keys)
         self.wire_column_bus()
         self.add_outline(keys)
+        fixed_ids(self.b)
         pcbnew.SaveBoard(out, self.b)
         print(f'tower rises {self.tower_bump:.1f} mm above the keys; battery pocket {self.battery}')
         return keys
 
+def outline_fault(ps):
+    """Why a rounded board outline can't be the board's edge, or None: it crosses itself, or it is not one outline. The
+    board is never cut with square corners instead: they would leave the joins the rounding exists to make."""
+    if ps.OutlineCount() != 1: return f'{ps.OutlineCount()} outlines'
+    if ps.IsSelfIntersecting(): return 'the outline crosses itself'
+    return None
+
+
+def fixed_ids(b):
+    """Give every item on the board an identifier of its own, the same on every run: derived from what the item is (a
+    footprint's reference; a pad's, drawing's or field's place in its footprint; a track's, via's, drawing's or zone's place
+    on the board). KiCad names an item in its design check by its identifier, and copies of one footprint had shared the
+    library's; and it writes a board's items in the order of their identifiers, so random ones wrote the same board in a
+    different order each run, and the router, reading it in that order, routed it differently."""
+    k = lambda s: pcbnew.KIID(str(uuid.uuid5(IDS, s)))
+    for f in b.GetFootprints():
+        r = f.GetReference(); f.SetUuidDirect(k(r))
+        for i, p in enumerate(f.Pads()): p.SetUuidDirect(k(f'{r}/pad/{i}'))
+        for i, g in enumerate(f.GraphicalItems()): g.SetUuidDirect(k(f'{r}/item/{i}'))
+        for i, t in enumerate(f.GetFields()): t.SetUuidDirect(k(f'{r}/field/{i}'))
+        for i, z in enumerate(f.Zones()): z.SetUuidDirect(k(f'{r}/zone/{i}'))
+    for what, items in (('track', b.GetTracks()), ('drawing', b.GetDrawings()), ('zone', b.Zones())):
+        for i, t in enumerate(items): t.SetUuidDirect(k(f'{what}/{i}'))
+
+
 def selftest():
-    """The outline's join check shown a planted fault: two cells with the old 1.1 mm channel between them fail, overlapping
-    they pass. Run: "$KICAD_PY" generator/somite_gen.py --selftest"""
+    """Each check shown a planted fault. The outline's join check: two cells with the old 1.1 mm channel between them fail,
+    overlapping they pass. The rounded outline: two pieces, or one crossing itself, are refused, one plain piece is not.
+    The identifiers: two copies of one footprint share the library's until fixed_ids gives each its own, the same on a
+    second run. Run: "$KICAD_PY" generator/somite_gen.py --selftest"""
+    res = {}
     g = Gen.__new__(Gen)
     gap = Gen.joins(g, Gen.rect_set(g, [(0, 0, 10, 20), (11.1, 0, 20, 20), (0, 20, 20, 30)]))
     ok = Gen.joins(g, Gen.rect_set(g, [(0, 0, 10.5, 20), (10, 0, 20, 20), (0, 19.5, 20, 30)]))
-    print('joins: a 1.1 mm channel fails:', bool(gap), gap, '| overlapping cells pass:', ok is None)
-    sys.exit(0 if gap and ok is None else 1)
+    res['joins: a 1.1 mm channel fails, overlapping cells pass'] = bool(gap) and ok is None
+    two = Gen.rect_set(g, [(0, 0, 10, 10), (20, 0, 30, 10)])
+    bow = pcbnew.SHAPE_POLY_SET(); bow.NewOutline()
+    for x, y in ((0, 0), (10, 10), (10, 0), (0, 10)): bow.Append(MM(x), MM(y))
+    res['outline: two pieces are refused'] = outline_fault(two) is not None
+    res['outline: one crossing itself is refused'] = outline_fault(bow) is not None
+    res['outline: one plain piece is kept'] = outline_fault(Gen.rect_set(g, [(0, 0, 10, 10)])) is None
+    def board():
+        b = pcbnew.BOARD()
+        lib = pcbnew.FootprintLoad(FPLIB, KEPT['switch'].split(':')[-1], True)
+        for i in (1, 2):
+            f = pcbnew.FOOTPRINT(lib); f.SetReference(f'SW{i}'); b.Add(f)
+        return b
+    ids = lambda b: [(f.m_Uuid.AsString(), tuple(p.m_Uuid.AsString() for p in f.Pads())) for f in b.GetFootprints()]
+    b1 = board(); before = ids(b1)
+    res['ids: two copies of one footprint share the library\'s'] = before[0] == before[1]
+    fixed_ids(b1); b2 = board(); fixed_ids(b2)
+    after = ids(b1)
+    res['ids: fixed, each its own'] = after[0][0] != after[1][0] and not set(after[0][1]) & set(after[1][1])
+    res['ids: the same on a second run'] = after == ids(b2)
+    for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
+    sys.exit(0 if all(res.values()) else 1)
 
 if __name__ == '__main__':
     if sys.argv[1] == '--selftest': selftest()
