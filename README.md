@@ -99,6 +99,9 @@ Each script checks its own checks against faults planted on purpose:
 "$KICAD_PY" generator/check_wiring.py --selftest    # a diode turned round and two rows swapped are both found
 ```
 
+Each board half's order files (the Gerbers, drill file, placement and BOM made from its routed board) are frozen by
+hash in `pcb/order/<board>-<half>/manifest.json`, so a change to what would be manufactured shows as a change there.
+
 [`case/board_geometry.py`](./case/board_geometry.py) exports what the case is built around from a generated board, and
 records where it came from: this repository's commit, whether the generator, firmware or case files had changes not
 yet committed, and the board file's hash.
