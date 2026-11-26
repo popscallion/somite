@@ -82,6 +82,39 @@ class Gen:
         v = pcbnew.PCB_VIA(self.b); v.SetPosition(V(x, y)); v.SetWidth(MM(0.6)); v.SetDrill(MM(0.3))
         v.SetNet(self.net(net)); self.b.Add(v)
 
+    CY_GAP = 0.1     # mm between the courtyards of two parts placed next to each other by rule: clear of touching
+    def below(self, a, b):
+        """How far below footprint a's centre footprint b's centre goes for b's courtyard to start CY_GAP below a's (each
+        courtyard taken as its bounding box, which holds it). A courtyard is the part with its margin for placing."""
+        for f in (a, b): f.BuildCourtyardCaches()
+        ab, bb = a.GetCourtyard(pcbnew.F_CrtYd).BBox(), b.GetCourtyard(pcbnew.F_CrtYd).BBox()
+        T = pcbnew.ToMM
+        return T(ab.GetBottom()) - T(a.GetPosition().y) + self.CY_GAP + T(b.GetPosition().y) - T(bb.GetTop())
+
+    # The controller's chip antenna lies in the module's end away from the USB port, about 1.8 mm off centre toward D0-D6,
+    # about 4 mm by 2 mm (Seeed's pinout drawing and 3D model); Seeed gives no keep-out. An estimate: the last 4.5 mm of
+    # the 21 mm module is kept clear of copper, between the two rows of edge pads.
+    XIAO_LEN, ANTENNA_END = 21.0, 4.5
+    def antenna_keepout(self, u):
+        """No copper under the controller's antenna: a rule area over the module's last ANTENNA_END, from the inner ends of
+        the D0-D6 pads to those of the pads opposite, on both copper layers, forbidding tracks, vias and copper fills. The
+        end pads 7 and 8 sit inside that length (Seeed's land pattern), so the tracks that reach them run along their rows,
+        outside the area. KiCad's design check enforces it and the router routes round it. -> its box (x0, y0, x1, y1)"""
+        T = pcbnew.ToMM
+        edge = [p for p in u.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and p.GetNumber() in [str(i) for i in range(1, 15)]]
+        x0 = max(T(p.GetBoundingBox().GetRight()) for p in edge if int(p.GetNumber()) <= 7)
+        x1 = min(T(p.GetBoundingBox().GetLeft()) for p in edge if int(p.GetNumber()) >= 8)
+        y1 = T(u.GetPosition().y) + self.XIAO_LEN / 2            # the module's end away from its USB port, toward the front
+        box = (x0, y1 - self.ANTENNA_END, x1, y1)
+        layers = pcbnew.LSET(); layers.AddLayer(pcbnew.F_Cu); layers.AddLayer(pcbnew.B_Cu)
+        z = pcbnew.ZONE(self.b); z.SetIsRuleArea(True); z.SetLayerSet(layers); z.SetZoneName('antenna')
+        z.SetDoNotAllowTracks(True); z.SetDoNotAllowVias(True); z.SetDoNotAllowZoneFills(True)
+        z.SetDoNotAllowPads(False); z.SetDoNotAllowFootprints(False)     # the module's own pads lie in it
+        ps = pcbnew.SHAPE_POLY_SET(); ps.NewOutline()
+        for x, y in ((box[0], box[1]), (box[2], box[1]), (box[2], box[3]), (box[0], box[3])): ps.Append(MM(x), MM(y))
+        z.Outline().Append(ps); self.b.Add(z)
+        return box
+
     # ---- keys -------------------------------------------------------------------------------------------
     def key_positions(self):
         k = []
@@ -343,6 +376,7 @@ class Gen:
             # pad 17, under the module, keeps the net name it had on the stock board (an LED line there); nothing on
             # this board connects to it
             elif pd.GetNumber() == '17': pd.SetNet(self.net('L_LED_R3'))
+        self.antenna = self.antenna_keepout(u)
         by0 = top + 23.95 + 0.5
         self.battery = (cx - self.BATTERY[0] / 2, by0, cx + self.BATTERY[0] / 2, by0 + self.BATTERY[1])
         r = pcbnew.PCB_SHAPE(self.b); r.SetShape(pcbnew.SHAPE_T_RECT)
@@ -374,11 +408,14 @@ class Gen:
         c = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Capacitor_SMD.pretty'), 'C_0603_1608Metric'), 'C1',
                        g, hy, 90)
         for pd in c.Pads(): pd.SetNet(self.net('3V3' if pd.GetNumber() == '1' else 'GND'))
-        # the sensor's output is open-drain: 1 MOhm pull-up to 3V3 (about 3 uA while the output is low)
+        # the sensor's output is open-drain: 1 MOhm pull-up to 3V3 (about 3 uA while the output is low), below the sensor
+        # with its courtyard CY_GAP below the sensor's (a fixed 2.4 mm below the sensor had overlapped them by 0.017 mm2)
         rp = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Resistor_SMD.pretty'), 'R_0603_1608Metric'), 'R1',
-                        g + 1.5, hy + 2.4)
+                        g + 1.5, hy)
+        ry = hy + self.below(h, rp)
+        rp.SetPosition(V(g + 1.5, ry))
         for pd in rp.Pads(): pd.SetNet(self.net('3V3' if pd.GetNumber() == '1' else 'HALL'))
-        rp.Reference().SetPosition(V(g + 1.5, hy + 3.6))     # label below, clear of the sensor's outline
+        rp.Reference().SetPosition(V(g + 1.5, ry + 1.2))     # label below, clear of the sensor's outline
         pad = lambda fp, n: next(p.GetPosition() for p in fp.Pads() if p.GetNumber() == n)
         P = lambda v: (pcbnew.ToMM(v.x), pcbnew.ToMM(v.y))
         self.track([P(pad(rp, '2')), P(pad(h, '2'))], 'HALL')
@@ -392,16 +429,25 @@ class Gen:
         self.track([(s3x, s3y), (s3x, hy - 1.25), (s3x - 0.4, hy - 1.65), (c2x + 0.4, hy - 1.65), (c2x, hy - 1.25),
                     (c2x, c2y)], 'GND')
         # BAT+ and RST reach the controller's underside pads, which sit half across the edge of the window cut
-        # beneath it: on the bottom layer, ending inside each pad's ring 0.55 mm short of the window edge
+        # beneath it: on the bottom layer, ending inside each pad's ring 0.55 mm short of the window edge.
+        # BAT+ passes the antenna end along the D0-D6 pads' row, on the bottom layer 8.8 mm left of the module's centre:
+        # 0.54 mm clear of pad 7's plated hole, outside the antenna's rule area, and on the right half 0.94 mm from the
+        # board edge. Past the module's end it turns to a via beside the battery's + pad.
         ux, uy = cx, top + 10.9
+        lane = ux - 8.8
         if self.s > 0:
-            bx, by = cx - 2.0, by0 + 0.4                                   # via above the battery's + pad
-            self.track([(ux - 5.18, uy - 0.3), (ux - 5.7, uy - 0.3), (ux - 5.7, by - 3.7), (bx, by)], 'BAT+', pcbnew.B_Cu)
-            self.via(bx, by, 'BAT+'); self.track([(bx, by), P(pad(bp, '2'))], 'BAT+')
+            path = [(ux - 5.18, uy - 0.3), (lane, uy - 0.3)]
         else:
-            # right half: the bottom layer under the controller carries the crossing to its far pads, so BAT+ runs on
-            # the top layer, between those pads' vias and the window, straight down to the battery's + pad
-            self.track([(ux - 5.18, uy - 0.3), (ux - 5.35, uy - 0.13), (ux - 5.35, by0 + 0.9), P(pad(bp, '2'))], 'BAT+')
+            # right half: the bottom layer under the controller carries the crossing to its far pads (their lanes run up
+            # to x -8.15 from the centre between the window's height and 4.3 mm below the centre), so BAT+ climbs between
+            # those pads' vias and the window, over the top via, and down outside the lanes
+            path = [(ux - 5.18, uy - 0.3), (ux - 5.18, uy - 8.4), (lane, uy - 8.4)]
+        end = self.antenna[3]                                            # the module's end
+        bx, by = lane + 1.2, end + 2.9                                  # the via, beside the battery's + pad
+        self.track(path + [(lane, by - 1.2), (bx, by)], 'BAT+', pcbnew.B_Cu)
+        self.via(bx, by, 'BAT+')
+        (px_, py_) = P(pad(bp, '2'))
+        self.track([(bx, by), (px_ - 1.55, py_), (px_, py_)], 'BAT+')
         rx, ry = M(4 * self.px + 1.0 + 4.1), top + 1.11            # via beside the reset button's pad nearer the tower
         self.track([(ux - 1.325, uy - 6.55), (ux - 1.325, ry), (rx, ry)], 'RST', pcbnew.B_Cu)
         self.via(rx, ry, 'RST'); self.track([(rx, ry), P(pad(rst, '1' if self.s > 0 else '3'))], 'RST')
@@ -511,13 +557,26 @@ class Gen:
         assert y4 - 8.11 < uy + 2.3 - 1.0, 'inner column top too low for the R1 rule'
         # R1: from the inner column's top-key row via, down beside the pads that face the keys, along the top lane
         far('R1', '5', [(x4 - 3.09, y4 - 8.11), (vx, y4 - 8.11), (vx, uy + 2.3)], uy + 2.3)   # via 0.24 mm above the pad
-        # C6 and R4 from the inboard thumb, up under the battery, left of the lower cut-out (it starts 3.6 mm right of
-        # the centre): R4 straight up from its row via, C6 1.355 mm to its right; R4 lowest (pad 7's height), C6 at pad 6's.
+        # C6 and R4 from the inboard thumb, up under the battery, round the antenna's rule area (antenna_keepout) on the
+        # bottom layer. R4 straight up from its row via to just past the module's end, then along it into pad 7's plated
+        # hole from below, inside the D0-D6 pads' row (BAT+ passes outside it, at x -8.8). C6 1.355 mm to R4's right, then
+        # out past the lower cut-out (x 3.6 to 8.2 from the centre, to 12.55 below it), up under pads 8-9 (top layer only)
+        # to pad 6's height, and across to its via, above the rule area.
         x5, y5 = 5 * -px, self.stag[4] + 3 * self.py + self.indrop
         self.track([(x5 + 2.2, y5 - 6.8), (x5 + 2.2, y5 - 8.85)], 'C6')   # over the thumb row's bottom-layer track
         self.via(x5 + 2.2, y5 - 8.85, 'C6')
-        far('C6', '6', [(x5 + 2.2, y5 - 8.85), (ux + 1.0, y5 - 8.85), (ux + 1.0, uy + 5.08)])
-        far('R4', '7', [(x5 - 3.09, y5 - 8.11), (x5 - 3.09, uy + 7.62)])
+        end = self.antenna[3]
+        low = [g.GetBoundingBox() for g in u.GraphicalItems() if g.GetLayer() == pcbnew.Edge_Cuts
+               and pcbnew.ToMM(g.GetBoundingBox().GetCenter().y) > uy]  # the controller footprint's lower cut-out
+        T = pcbnew.ToMM
+        cut = (T(min(b.GetLeft() for b in low)), T(min(b.GetTop() for b in low)), T(max(b.GetRight() for b in low)),
+               T(max(b.GetBottom() for b in low)))
+        cx6 = cut[2] + 0.5 + W / 2 + 0.45                                  # 0.5 mm copper-to-edge, and a lane's spare
+        far('C6', '6', [(x5 + 2.2, y5 - 8.85), (ux + 1.0, y5 - 8.85), (ux + 1.0, cut[3] + 0.75), (cx6, cut[3] + 0.75),
+                        (cx6, uy + 5.08)])
+        th7 = next(p for p in u.Pads() if p.GetNumber() == '7' and p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH)
+        hx7, hy7 = P(th7.GetPosition())
+        self.track([(x5 - 3.09, y5 - 8.11), (x5 - 3.09, end + 0.7), (hx7, end + 0.7), (hx7, hy7)], 'R4', pcbnew.B_Cu)
         # pads that face the keys, on the top layer: R3 and R2 from the inner column's row vias up the channel beside
         # the controller (R3 nearer it, to the lower pad), C5 over its top key (above that key's row via) and down
         top = P(self.u.GetPosition())[1] - 10.9
@@ -537,6 +596,8 @@ class Gen:
         self.add_tower(keys)
         self.wire_column_bus()
         self.add_outline(keys)
+        hits = keepout_hits(self.b)
+        if hits: raise SystemExit(f'tracks drawn by rule inside a keep-out area: {hits}')
         fixed_ids(self.b)
         pcbnew.SaveBoard(out, self.b)
         print(f'tower rises {self.tower_bump:.1f} mm above the keys; battery pocket {self.battery}')
@@ -548,6 +609,23 @@ def outline_fault(ps):
     if ps.OutlineCount() != 1: return f'{ps.OutlineCount()} outlines'
     if ps.IsSelfIntersecting(): return 'the outline crosses itself'
     return None
+
+
+def keepout_hits(b):
+    """Every track and via that reaches into a rule area forbidding it on its layer: [(class, net, layer, area name)]."""
+    hits = []
+    for z in b.Zones():
+        if not z.GetIsRuleArea(): continue
+        for t in b.GetTracks():
+            forbidden = z.GetDoNotAllowVias() if t.GetClass() == 'PCB_VIA' else z.GetDoNotAllowTracks()
+            if not forbidden: continue
+            for ly in (pcbnew.F_Cu, pcbnew.B_Cu):
+                if not (t.IsOnLayer(ly) and z.IsOnLayer(ly)): continue
+                ps = pcbnew.SHAPE_POLY_SET(); t.TransformShapeToPolygon(ps, ly, 0, MM(0.005), pcbnew.ERROR_INSIDE)
+                ps.BooleanIntersection(z.Outline())
+                if ps.OutlineCount() and ps.Area() > 0:
+                    hits.append((t.GetClass(), t.GetNetname(), pcbnew.LayerName(ly), z.GetZoneName()))
+    return hits
 
 
 def fixed_ids(b):
@@ -596,6 +674,21 @@ def selftest():
     after = ids(b1)
     res['ids: fixed, each its own'] = after[0][0] != after[1][0] and not set(after[0][1]) & set(after[1][1])
     res['ids: the same on a second run'] = after == ids(b2)
+    # the keep-out: a controller placed on a bare board gets its antenna area; a track beside it is allowed, one into it found
+    g3 = Gen.__new__(Gen); g3.b = pcbnew.BOARD(); g3.nets = {}
+    u = pcbnew.FootprintLoad(FPLIB, KEPT['controller'].split(':')[-1], True); u.SetPosition(V(50, 50)); g3.b.Add(u)
+    box = g3.antenna_keepout(u)
+    res['keep-out: the antenna end between the pad rows'] = [round(v, 3) for v in box] == [43.265, 56.0, 56.68, 60.5]
+    g3.track([(box[0] - 0.3, box[1] - 1), (box[0] - 0.3, box[3] + 1)], 'X', pcbnew.B_Cu)
+    res['keep-out: a track along the pad row is allowed'] = keepout_hits(g3.b) == []
+    g3.track([(box[0] + 2, box[1] - 1), (box[0] + 2, box[1] + 0.5)], 'X', pcbnew.B_Cu)
+    res['keep-out: a track into it is found (planted)'] = keepout_hits(g3.b) == [('PCB_TRACK', 'X', 'B.Cu', 'antenna')]
+    # placing below: the sensor's pull-up goes where its courtyard starts CY_GAP below the sensor's
+    s = pcbnew.FootprintLoad(os.path.join(KLIB, 'Package_TO_SOT_SMD.pretty'), 'SOT-23'); s.SetPosition(V(0, 0))
+    r = pcbnew.FootprintLoad(os.path.join(KLIB, 'Resistor_SMD.pretty'), 'R_0603_1608Metric'); r.SetPosition(V(-1.5, 0))
+    r.SetPosition(V(-1.5, g3.below(s, r))); r.BuildCourtyardCaches()
+    gap = pcbnew.ToMM(r.GetCourtyard(pcbnew.F_CrtYd).BBox().GetTop() - s.GetCourtyard(pcbnew.F_CrtYd).BBox().GetBottom())
+    res['below: the courtyards CY_GAP apart'] = abs(gap - Gen.CY_GAP) < 1e-6
     for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
     sys.exit(0 if all(res.values()) else 1)
 
