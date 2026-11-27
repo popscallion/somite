@@ -1,19 +1,19 @@
 {
  "what": "The order files for the ergonaut board's left half, as made from the routed board: each file's SHA-1 (12 digits) over its lines less the export's own date stamps. A board change that changes a file is followed by this manifest, made again from that clean commit.",
- "made_at": "2ae36219347a",
+ "made_at": "a48abd0c9698",
  "files": {
-  "bom.csv": "3f0959f11842",
-  "B_Cu.gbl": "ac71460e0cc3",
-  "B_Mask.gbs": "6581c6583920",
+  "bom.csv": "3fed6c462591",
+  "B_Cu.gbl": "02f2d58ee2cc",
+  "B_Mask.gbs": "263f51146c5e",
   "B_Paste.gbp": "0288c9249379",
-  "B_Silkscreen.gbo": "cc60f9c0e142",
+  "B_Silkscreen.gbo": "0d9351ba42c9",
   "Edge_Cuts.gm1": "db9deb5679cc",
-  "F_Cu.gtl": "b784a646f07b",
-  "F_Mask.gts": "bcce97a3ac30",
-  "F_Paste.gtp": "b866308b5fab",
-  "F_Silkscreen.gto": "9014d50621e2",
+  "F_Cu.gtl": "5c23f2b5e520",
+  "F_Mask.gts": "9da20aae3aa9",
+  "F_Paste.gtp": "3dc646a2bb73",
+  "F_Silkscreen.gto": "e03b55552b71",
   "job.gbrjob": "5f12528c06eb",
-  "board.drl": "9c895c85c4d5",
-  "placement.csv": "bbbdfe43375d"
+  "board.drl": "6602e000bc34",
+  "placement.csv": "46433bee180f"
  }
 }
