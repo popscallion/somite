@@ -48,8 +48,7 @@ flip = lambda pts: [(x, -y) for x, y in pts]            # KiCad's y grows toward
 board = Polygon(flip(geo['outline'])).buffer(0)
 keys = [(x, -y) for x, y in geo['keys']]
 ux, uy = geo['controller'][0], -geo['controller'][1]
-rx, ry = geo['reset'][0], -geo['reset'][1]
-back = board.bounds[3]                                  # the back edge, where the USB port and reset button face
+back = board.bounds[3]                                  # the back edge, where the USB port faces
 
 pocket = board.buffer(GAP, join_style=2)                # the board's place, from the bottom up to its top face
 key_open = unary_union([box(x - KEYCAP[0] / 2 - KEY_CLEAR, y - KEYCAP[1] / 2 - KEY_CLEAR,
@@ -69,9 +68,8 @@ if fasten == 'side':                                     # a strip along the tow
 outer = base.buffer(MATERIAL['wall'], join_style=2).buffer(-CORNER).buffer(CORNER)
 inner = outer.buffer(-MATERIAL['wall'])
 # parts the deck's ledge must not come down on: the controller with its USB socket (21 x 17.8 module, socket 1.3 mm
-# past its back end), the reset button at the back edge, the battery
-parts = unary_union([box(ux - 9.4, uy - 11.0, ux + 9.4, uy + 12.3), box(rx - 2.5, ry - 2.0, rx + 2.5, back + GAP),
-                     box(bx0 - 0.5, -by1 - 0.5, bx1 + 0.5, -by0 + 0.5)])
+# past its back end), the battery
+parts = unary_union([box(ux - 9.4, uy - 11.0, ux + 9.4, uy + 12.3), box(bx0 - 0.5, -by1 - 0.5, bx1 + 0.5, -by0 + 0.5)])
 cavity = unary_union([board.buffer(-LEDGE), key_open, parts.intersection(pocket)]).intersection(inner)
 solid = outer.difference(pocket).difference(cavity)                          # full height: the filled-in notches
 
@@ -151,9 +149,6 @@ outside = back + GAP + MATERIAL['wall']
 lead = (cq.Workplane('XZ', origin=(0, outside + 0.01, 0)).center(ux, usb_z + 2.0).rect(usb_w + 1.6, 12.0)
         .workplane(offset=0.81).rect(usb_w, 12.0).loft())
 shell = shell.cut(lead)
-# reset button: pushed from the back through a 2 mm hole, the button about 0.8 mm above the board's top face
-shell = shell.cut(cq.Workplane('XZ').workplane(offset=-(wall_y + MATERIAL['wall'])).center(rx, T + 0.8).circle(1.0)
-                  .extrude(MATERIAL['wall'] + 2))
 
 cover = prism(outer, -COVER, 0)
 for x, y in inserts:

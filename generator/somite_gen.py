@@ -2,7 +2,7 @@
 
 Run with KiCad's own Python (it carries the pcbnew module):
   "$KICAD_PY" generator/somite_gen.py PRESET OUT.kicad_pcb [left|right]      (left by default)
-The switch, controller, reset-button and battery-pad footprints, the per-key wiring, the left half's row and column
+The switch, controller and battery-pad footprints, the per-key wiring, the left half's row and column
 pins and the board's design settings come from Delta Omega's tested left board (rev 4, hand-solder), so the parts that
 are known to work are reused. The footprints are kept unchanged in footprints/somite.pretty (footprints/README.md says
 where each came from and under which licence), and the design settings in board-settings.kicad_pcb, a board with
@@ -23,7 +23,7 @@ SETTINGS = os.path.join(HERE, 'board-settings.kicad_pcb')       # the stock boar
 # The kept footprints, by the library name each carried on the stock board and still carries on the boards written
 # here; each is the file in FPLIB named after the part after the colon.
 KEPT = {'switch': 'Button_Switch_Keyboard:GENERIC_ULP_HANDSOLDER', 'controller': 'Module:XIAO-nRF52840',
-        'reset': 'ceoloide:reset_switch_smd_side', 'battery': 'simple_tht_fp'}
+        'battery': 'simple_tht_fp'}
 KLIB = '/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints'
 IDS = uuid.UUID('5f0c2a64-6d1e-4c6b-9d55-3a0e1b7c2f18')         # the namespace every item's identifier is derived in (fixed_ids)
 MM = pcbnew.FromMM
@@ -72,13 +72,16 @@ class Gen:
         fp.SetReference(ref); fp.SetPosition(V(x, y)); fp.SetOrientationDegrees(rot)
         self.b.Add(fp); return fp
 
+    pending = None      # while a set of links is drawn by rule, its items wait here until every rule of the set has held
     def track(self, pts, net, layer=pcbnew.F_Cu):
+        if self.pending is not None: self.pending.append(('track', pts, net, layer)); return
         for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
             if abs(x1 - x0) < 1e-6 and abs(y1 - y0) < 1e-6: continue
             t = pcbnew.PCB_TRACK(self.b); t.SetStart(V(x0, y0)); t.SetEnd(V(x1, y1))
             t.SetWidth(MM(W)); t.SetLayer(layer); t.SetNet(self.net(net)); self.b.Add(t)
 
     def via(self, x, y, net):
+        if self.pending is not None: self.pending.append(('via', x, y, net)); return
         v = pcbnew.PCB_VIA(self.b); v.SetPosition(V(x, y)); v.SetWidth(MM(0.6)); v.SetDrill(MM(0.3))
         v.SetNet(self.net(net)); self.b.Add(v)
 
@@ -348,7 +351,10 @@ class Gen:
         s.SetLayer(pcbnew.Edge_Cuts); s.SetWidth(MM(0.1)); s.SetFilled(False); self.b.Add(s)
 
     # ---- controller tower: controller, then battery, beside the inner column, above the inboard thumb
-    XIAO_PINS = {'1': 'C1', '2': 'C2', '3': 'C3', '4': 'C4', '5': 'C5', '6': 'R1', '7': 'R2', '8': 'R4', '9': 'R3',
+    # Left half: pads 1-7 (D0-D6) face the keys. C1-C5 take pads 1-5; R2 and R3, which climb beside the controller from
+    # below, take pads 6 and 7; R1 comes down from the inner column's top key and crosses under the controller between pads
+    # 5 and 6 to pad 9; R4 and C6 come up from the inboard thumb past the controller's lower cut-out to pads 8 and 10.
+    XIAO_PINS = {'1': 'C1', '2': 'C2', '3': 'C3', '4': 'C4', '5': 'C5', '6': 'R2', '7': 'R3', '8': 'R4', '9': 'R1',
                  '10': 'C6', '11': 'HALL', '12': '3V3', '13': 'GND', '14': 'VBUS', '15': 'BAT+', '21': 'RST'}
     # Right half: pads 1-7 (D0-D6) face the board edge. They take the nets that arrive under the controller in
     # order (C4 to C1 from the column bus, R1 from the inner column's top key, C6 and R4 from the inboard thumb);
@@ -391,9 +397,17 @@ class Gen:
         for text, x, y, h in (('+', cx - 6.3, by0 + 1.9, 2.0), ('−', cx + 6.3, by0 + 4.1, 2.0), ('BAT', cx, by0 + 3.0, 1.0)):
             t = pcbnew.PCB_TEXT(self.b); t.SetText(text); t.SetPosition(V(x, y)); t.SetLayer(pcbnew.F_SilkS)
             t.SetTextSize(pcbnew.VECTOR2I(MM(h), MM(h))); t.SetTextThickness(MM(0.2 if h > 1 else 0.15)); self.b.Add(t)
-        # reset button on the back edge, over the inner column, pushed from the back (as stock)
-        rst = self.place(self.load('reset'), 'SW_RST1', M(4 * self.px + 1.0), top + 1.96)
-        for pd in rst.Pads(): pd.SetNet(self.net('RST' if pd.GetNumber() in ('1', '3') else 'GND'))
+        # No reset button: reset and the bootloader come from the keymap. The way back in, when the firmware will not
+        # start, is the controller's reset pad 21, which sits half across the edge of the window cut beneath it, reachable
+        # from below with the cover off: tweezers from it to a bare ground pad beside it, twice for the bootloader. The
+        # ground pad (TP1, 1 mm, on the bottom layer) sits 0.6 mm right of the module's centre and 7.2 mm toward its USB
+        # end, 2.4 mm from pad 21's centre, clear of the window's edge by 0.8 mm; the same place on both halves, as the
+        # controller is not mirrored. Its ground link is drawn with the other ground links (wire_left_rest).
+        ux, uy = cx, top + 10.9
+        tp = pcbnew.FootprintLoad(os.path.join(KLIB, 'TestPoint.pretty'), 'TestPoint_Pad_D1.0mm')
+        tp = self.place(tp, 'TP1', ux + 0.6, uy - 7.2); tp.SetLayerAndFlip(pcbnew.B_Cu)
+        for pd in tp.Pads(): pd.SetNet(self.net('GND'))
+        self.tp = (ux + 0.6, uy - 7.2)
         # magnetic sensor (omnipolar Hall switch, SOT-23) and its 0.1 uF capacitor. A magnet in the other half trips it
         # when the halves are stacked. The left sensor sits 5 mm left of the inner column's centre line and 2.7 mm in
         # from the back edge; the right half's magnet sits at that spot, mirrored. The left half's magnet sits 12.5 mm
@@ -426,14 +440,14 @@ class Gen:
         (s1x, s1y), (c1x, c1y) = P(pad(h, '1')), P(pad(c, '1'))
         self.track([(s1x, s1y), (hx - 1.9, s1y), (hx - 2.1, s1y + 0.2), (hx - 2.1, c1y), (c1x, c1y)], '3V3')
         (s3x, s3y), (c2x, c2y) = P(pad(h, '3')), P(pad(c, '2'))
-        self.track([(s3x, s3y), (s3x, hy - 1.25), (s3x - 0.4, hy - 1.65), (c2x + 0.4, hy - 1.65), (c2x, hy - 1.25),
-                    (c2x, c2y)], 'GND')
-        # BAT+ and RST reach the controller's underside pads, which sit half across the edge of the window cut
-        # beneath it: on the bottom layer, ending inside each pad's ring 0.55 mm short of the window edge.
+        if self.s < 0:     # (the left half's ground goes by the bottom layer, with the controller's: wire_left_rest)
+            self.track([(s3x, s3y), (s3x, hy - 1.25), (s3x - 0.4, hy - 1.65), (c2x + 0.4, hy - 1.65), (c2x, hy - 1.25),
+                        (c2x, c2y)], 'GND')
+        # BAT+ reaches the controller's underside pad 15, which sits half across the edge of the window cut beneath it:
+        # on the bottom layer, ending inside the pad's ring 0.55 mm short of the window edge.
         # BAT+ passes the antenna end along the D0-D6 pads' row, on the bottom layer 8.8 mm left of the module's centre:
         # 0.54 mm clear of pad 7's plated hole, outside the antenna's rule area, and on the right half 0.94 mm from the
         # board edge. Past the module's end it turns to a via beside the battery's + pad.
-        ux, uy = cx, top + 10.9
         lane = ux - 8.8
         if self.s > 0:
             path = [(ux - 5.18, uy - 0.3), (lane, uy - 0.3)]
@@ -448,13 +462,8 @@ class Gen:
         self.via(bx, by, 'BAT+')
         (px_, py_) = P(pad(bp, '2'))
         self.track([(bx, by), (px_ - 1.55, py_), (px_, py_)], 'BAT+')
-        rx, ry = M(4 * self.px + 1.0 + 4.1), top + 1.11            # via beside the reset button's pad nearer the tower
-        self.track([(ux - 1.325, uy - 6.55), (ux - 1.325, ry), (rx, ry)], 'RST', pcbnew.B_Cu)
-        self.via(rx, ry, 'RST'); self.track([(rx, ry), P(pad(rst, '1' if self.s > 0 else '3'))], 'RST')
-        # the button's other reset pad, between its two mounting holes (they sit 1.375 mm above and below its centre)
-        (r3x, r3y), (r1x, r1y), (_, byc) = P(pad(rst, '3')), P(pad(rst, '1')), P(rst.GetPosition())
-        self.track([(r3x, r3y), (r3x + 1.125, byc), (r1x - 1.125, byc), (r1x, r1y)], 'RST')
-        self.u = u
+        self.u, self.top, self.tower_x1, self.bp = u, top, x1, bp
+        self.sens = {'U2': h, 'C1': c, 'R1': rp}
         # the tower reaches over the routing channel into the inner column's key cells (JOIN), so the board is one piece by
         # its rectangles, not by the corner rounding closing the channel (it did, 1.1 mm wide; the square-corner fallback
         # would have left a slot)
@@ -512,6 +521,7 @@ class Gen:
             else:                   # right half, right column lower: step up in its left part, highest lane first
                 xs = {k: x0 - 8.35 + 0.45 * (n - 1 - j) for j, k in enumerate(lanes)}
             for k in lanes: paths[k] += [(xs[k], y0 + L[k]), (xs[k], y1 + L[k])]
+        self.upx, self.vx = upx, vx
         if s < 0: return self.wire_far_side(paths, upx, vx, ys)
         for k in range(4):
             py_ = P(pad(str(k + 1)))[1]
@@ -566,11 +576,7 @@ class Gen:
         self.track([(x5 + 2.2, y5 - 6.8), (x5 + 2.2, y5 - 8.85)], 'C6')   # over the thumb row's bottom-layer track
         self.via(x5 + 2.2, y5 - 8.85, 'C6')
         end = self.antenna[3]
-        low = [g.GetBoundingBox() for g in u.GraphicalItems() if g.GetLayer() == pcbnew.Edge_Cuts
-               and pcbnew.ToMM(g.GetBoundingBox().GetCenter().y) > uy]  # the controller footprint's lower cut-out
-        T = pcbnew.ToMM
-        cut = (T(min(b.GetLeft() for b in low)), T(min(b.GetTop() for b in low)), T(max(b.GetRight() for b in low)),
-               T(max(b.GetBottom() for b in low)))
+        cut = lower_cut(u)
         cx6 = cut[2] + 0.5 + W / 2 + 0.45                                  # 0.5 mm copper-to-edge, and a lane's spare
         far('C6', '6', [(x5 + 2.2, y5 - 8.85), (ux + 1.0, y5 - 8.85), (ux + 1.0, cut[3] + 0.75), (cx6, cut[3] + 0.75),
                         (cx6, uy + 5.08)])
@@ -580,7 +586,7 @@ class Gen:
         # pads that face the keys, on the top layer: R3 and R2 from the inner column's row vias up the channel beside
         # the controller (R3 nearer it, to the lower pad), C5 over its top key (above that key's row via) and down
         top = P(self.u.GetPosition())[1] - 10.9
-        assert y4 - 8.9 >= top + 4.0, 'inner column top too high for the C5 rule (it would meet the reset button)'
+        assert y4 - 8.9 >= top + 4.0, 'inner column top too high for the C5 rule (it would meet the board\'s back edge)'
         for net, n, r, dx in (('R3', '8', 2, 9.4), ('R2', '9', 1, 8.6)):
             yv = y4 + r * self.py - 8.11
             self.track([(x4 - 3.09, yv), (x4 - dx, yv), (x4 - dx, pxy(n)[1]), pxy(n)], net)
@@ -589,12 +595,221 @@ class Gen:
         self.track([(x4 + 2.2, y4 - 6.8), (x4 + 2.2, y4 - 8.3), (x4 + 1.6, y4 - 8.9), (x4 - 7.4, y4 - 8.9),
                     (x4 - 8.0, y4 - 8.3), (x4 - 8.0, p10[1]), p10], 'C5')
 
+    # ---- left half: the rest of the links to the controller ----------------------------------------------------------
+    CLR = 0.25          # copper to copper between two links drawn here (the manufacturing minimum is 0.1)
+    def wire_left_rest(self):
+        """Every link the left half's controller still lacks, drawn by rule: the rows R1-R4, the inboard thumb's column C6,
+        the sensor's output and supply, and ground (the sensor, its capacitor, the battery's minus pad, the tweezers pad
+        TP1). (The module's pads 7 and 14 are each a castellated pad and a plated hole that overlap: one copper, no link
+        between them.) Three ways past the controller exist; each
+        link takes one:
+          - the channel between the inner column and the controller (one bottom-layer lane between the switches' side tabs
+            and the column bus's climbing lanes, and room beside the bus's vias): R1 down from the top key, R2 and R3 up;
+          - under the module's USB end, across its top: the sensor's links, ground on the bottom layer, its supply and
+            output on the top layer (under the module, never between its pads), then down between the window cut and the
+            far pads to pads 11-13;
+          - past its lower cut-out on the right, one lane a layer: R4 up the top layer into pad 8 from below, C6 up the
+            bottom layer under the far pads to a via beside pad 10.
+        The antenna's rule area closes the module's end between the pad rows, so nothing passes there; R1 crosses the
+        module between the window cut and that area, entering between pads 5 and 6."""
+        u, px, py, T = self.u, self.px, self.py, pcbnew.ToMM
+        P = lambda v: (T(v.x), T(v.y))
+        smd = lambda n: next(p for p in u.Pads() if p.GetNumber() == n and p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD)
+        pth = lambda n: next(p for p in u.Pads() if p.GetNumber() == n and p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH)
+        pxy = lambda n: P(smd(n).GetPosition())
+        ux, uy = P(u.GetPosition())
+        bb = lambda p: (T(p.GetBoundingBox().GetLeft()), T(p.GetBoundingBox().GetTop()), T(p.GetBoundingBox().GetRight()), T(p.GetBoundingBox().GetBottom()))
+        far_in = min(bb(smd(str(n)))[0] for n in range(8, 15))        # the far pads' inner ends
+        fv = far_in - 0.635                                              # vias beside them, as on the right half's far side
+        c, h = W / 2, 0.3                                                # half a track, a via's radius
+        x4, y4 = 4 * px, self.stag[4]                                   # the inner column's top key
+        rowv = lambda r: (x4 - 3.09, y4 + r * py - 8.11)                # its row vias
+        sw = lambda r: next(f for f in self.b.GetFootprints() if f.GetReference() == f'SW{13 + r}')
+        tab_x = max(bb(p)[2] for p in sw(0).Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and p.GetNumber() == '3')
+        # the channel's lane, which carries vias: CLR from C1's climbing lane, and its vias CLR from the inner column's tabs
+        xl = self.upx[0] - c - self.CLR - h
+        assert xl - h - self.CLR >= tab_x - 1e-6, f'channel too narrow for its lane ({xl:.3f} against the tabs at {tab_x:.3f})'
+        tabs = sorted((bb(p)[1], bb(p)[3]) for p in sw(0).Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and p.GetNumber() == '3'
+                      and bb(p)[0] > x4)                                # the top key's right-hand tabs, top to bottom
+        # ---- R1: from the top key's row via right to the lane, down it, under the module between pads 5 and 6, to pad 9
+        yc = (pxy('5')[1] + pxy('6')[1]) / 2
+        gap56 = bb(smd('6'))[1] - bb(smd('5'))[3]
+        assert gap56 >= W + 2 * self.CLR, 'pads 5 and 6 too close for R1 between them'
+        r1 = rowv(0)
+        self.track([r1, (xl, r1[1]), (xl, yc)], 'R1', pcbnew.B_Cu); self.via(xl, yc, 'R1')
+        p9 = pxy('9'); dx9 = p9[1] - yc
+        self.track([(xl, yc), (p9[0] - 2.2 - dx9, yc), (p9[0] - 2.2, p9[1]), p9], 'R1')
+        # ---- R2: from the second key's row via up the lane to a via between the top key's lower tabs, then into pad 6
+        r2 = rowv(1)
+        g2 = next((a, b) for (_, a), (b, _) in zip(tabs, tabs[1:]) if a < pxy('7')[1] < b)   # the gap between two tabs around pad 7's height
+        y2 = (g2[0] + g2[1]) / 2
+        assert y2 - h - self.CLR >= yc + h, 'R2\'s via too near R1\'s'
+        self.track([r2, (xl, r2[1]), (xl, y2)], 'R2', pcbnew.B_Cu); self.via(xl, y2, 'R2')
+        p6 = pxy('6')
+        self.track([(xl, y2), (xl + (y2 - p6[1]), p6[1]), p6], 'R2')
+        # ---- R3: from the third key's row via to the lane, over the climbing lanes on the top layer, up beside the bus's
+        # vias on the bottom layer to pad 7's height, and into pad 7 and its plated hole
+        r3 = rowv(2); xr = self.vx
+        p7, h7 = pxy('7'), P(pth('7').GetPosition())
+        self.track([r3, (xl, r3[1])], 'R3', pcbnew.B_Cu); self.via(xl, r3[1], 'R3')
+        self.track([(xl, r3[1]), (xr, r3[1])], 'R3'); self.via(xr, r3[1], 'R3')
+        self.track([(xr, r3[1]), (xr, p7[1])], 'R3', pcbnew.B_Cu); self.via(xr, p7[1], 'R3')
+        self.track([(xr, p7[1]), p7, h7], 'R3')
+        # ---- the sensor's links, across the module's USB end. Lanes from the board's back edge (copper 0.5 inside it):
+        # ground on the bottom layer, then the supply and the output on the top layer, the output CLR above pad 1
+        edge_cu = self.top + 0.5 + 0.05
+        y_gnd = edge_cu + h                                              # (its vias sit on it)
+        y_3v3 = y_gnd + 0.4
+        y_hall = y_3v3 + W + self.CLR
+        assert y_hall + c + self.CLR <= bb(smd('1'))[1] + 1e-6, 'the sensor\'s output lane too near pad 1'
+        # down between the window cut and the far pads, the output nearest the window, the supply outside it, ground on
+        # the bottom layer outside both; the window's right edge, 0.5 mm copper to edge
+        win_r = max(T(g.GetBoundingBox().GetRight()) for g in u.GraphicalItems() if g.GetLayer() == pcbnew.Edge_Cuts
+                    and T(g.GetBoundingBox().GetCenter().y) < uy + 2)
+        x_hall = win_r + 0.5 + c + 0.05
+        x_3v3 = x_hall + W + self.CLR
+        x_gnd = x_3v3 + 0.2
+        assert x_3v3 + c + self.CLR <= fv - h + 1e-6, 'the supply lane too near the far vias'
+        U2, C1, R1p = self.sens['U2'], self.sens['C1'], self.sens['R1']
+        sp = lambda f, n: P(next(p.GetPosition() for p in f.Pads() if p.GetNumber() == n))
+        hx, hy = P(U2.GetPosition())
+        # output: from the pull-up's sensor pad right, below the sensor, up beside it, across, down, into pad 11
+        rh = sp(R1p, '2'); xh = hx + 3.0
+        p11 = pxy('11')
+        self.track([rh, (xh, rh[1]), (xh, y_hall), (x_hall, y_hall), (x_hall, p11[1]), p11], 'HALL')
+        # supply: from the sensor's supply pad up to its lane, across, down, into pad 12
+        s1 = sp(U2, '1'); p12 = pxy('12')
+        self.track([s1, (s1[0], y_3v3), (x_3v3, y_3v3), (x_3v3, p12[1]), p12], '3V3')
+        # ground: the sensor's ground pad and the capacitor's each by a via to the bottom-layer lane, which runs across and
+        # down to a via beside pad 13
+        s3, c2 = sp(U2, '3'), sp(C1, '2')
+        vg1, vg2 = (hx + 2.2, s3[1]), (c2[0], y_gnd)
+        self.track([s3, vg1], 'GND'); self.via(*vg1, 'GND')
+        self.track([c2, vg2], 'GND'); self.via(*vg2, 'GND')
+        p13 = pxy('13')
+        self.track([vg2, (x_gnd, y_gnd), (x_gnd, p13[1]), (fv, p13[1])], 'GND', pcbnew.B_Cu)
+        self.track([vg1, (vg1[0], y_gnd)], 'GND', pcbnew.B_Cu)
+        self.via(fv, p13[1], 'GND'); self.track([(fv, p13[1]), p13], 'GND')
+        # the tweezers pad: straight up to the ground lane, under the top-layer lanes
+        self.track([self.tp, (self.tp[0], y_gnd)], 'GND', pcbnew.B_Cu)
+        # the battery's minus pad: a via left of it, the bottom layer along to beside the bus's vias, up to the ground lane
+        bm = next(p for p in self.bp.Pads() if p.GetNumber() == '1')
+        bx0, _, _, _ = bb(bm); bmy = P(bm.GetPosition())[1]
+        vb = (bx0 - h - 0.25, bmy)
+        xg = self.vx + h + self.CLR + c + 0.05                          # beside the bus's vias
+        assert xg + c + self.CLR <= ux - 8.8 - c + 1e-6, 'the ground lane too near BAT+\'s'
+        self.track([P(bm.GetPosition()), vb], 'GND'); self.via(*vb, 'GND')
+        self.track([vb, (xg, bmy), (xg, y_gnd)], 'GND', pcbnew.B_Cu)
+        # ---- past the lower cut-out on the right: one lane, a layer each
+        cut = lower_cut(u)
+        xs = ((cut[2] + 0.5 + c) + (self.tower_x1 - 0.5 - c)) / 2       # midway between the cut-out's and the board edge's limits
+        assert xs - c - 0.5 >= cut[2] - 1e-6 and xs + c + 0.5 <= self.tower_x1 + 1e-6, 'no lane beside the lower cut-out'
+        assert xs - c >= ux + 8.75 + 0.1, 'the lane beside the cut-out under the module\'s edge'
+        x5, y5 = 5 * px, self.stag[4] + 3 * py + self.indrop             # the inboard thumb key
+        # R4: up the bottom layer under the battery from the thumb's row via, a via, then the top layer up and right below
+        # the cut-out to the lane, up it into pad 8 from below
+        yb = cut[3] + 0.85
+        xe = cut[0] - 1.1                                                # where the rise ends, left of the cut-out
+        r4 = (x5 - 3.09, y5 - 8.11)
+        yv4 = yb + (xe - r4[0])
+        self.track([r4, (r4[0], yv4)], 'R4', pcbnew.B_Cu); self.via(r4[0], yv4, 'R4')
+        p8 = pxy('8')
+        self.track([(r4[0], yv4), (xe, yb), (xs, yb), (xs, p8[1]), p8], 'R4')
+        # C6: from the thumb key's top-right pad to a via, the bottom layer up and right to the lane, up past the cut-out,
+        # left under the far pads, up to pad 10's height and into a via beside it
+        c6 = (x5 + 2.2, y5 - 6.8); vc = (x5 + 3.6, c6[1])
+        self.track([c6, vc], 'C6'); self.via(*vc, 'C6')
+        xu = (far_in + bb(smd('8'))[2]) / 2 - 0.4                         # under the far pads
+        yt = cut[1] - 0.75
+        p10 = pxy('10')
+        self.track([vc, (xs, vc[1] - (xs - vc[0])), (xs, yt), (xu, yt - (xs - xu)), (xu, p10[1]), (fv, p10[1])], 'C6', pcbnew.B_Cu)
+        self.via(fv, p10[1], 'C6'); self.track([(fv, p10[1]), p10], 'C6')
+
+    # ---- right half: the sensor's links and ground --------------------------------------------------------------------
+    def wire_right_rest(self):
+        """The right half's controller lacks only the sensor's links and ground (wire_far_side draws every key's link). The
+        sensor sits beside the pads that face the keys: its supply and output go straight to pads 12 and 11 on the top
+        layer. Ground: the capacitor's (the sensor's own is joined to it over the sensor) and the tweezers pad TP1 by a
+        bottom-layer lane under the module's USB end, down to a via beside pad 13; the battery's minus pad by the top
+        layer under the battery and across the column bus's climbing lanes just below R3's link, then the bottom layer up
+        between those lanes and the inner column's switches, over the tops of the lanes to a via, and the top layer
+        between pads 11 and 12 to pad 13's via."""
+        u, px, py, T = self.u, self.px, self.py, pcbnew.ToMM
+        P = lambda v: (T(v.x), T(v.y))
+        smd = lambda n: next(p for p in u.Pads() if p.GetNumber() == n and p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD)
+        pxy = lambda n: P(smd(n).GetPosition())
+        bb = lambda p: (T(p.GetBoundingBox().GetLeft()), T(p.GetBoundingBox().GetTop()), T(p.GetBoundingBox().GetRight()), T(p.GetBoundingBox().GetBottom()))
+        ux, uy = P(u.GetPosition())
+        c, h = W / 2, 0.3
+        near_in = min(bb(smd(str(n)))[0] for n in range(8, 15))        # the inner ends of the pads facing the keys
+        fv = near_in - 0.635
+        U2, C1, R1p = self.sens['U2'], self.sens['C1'], self.sens['R1']
+        sp = lambda f, n: P(next(p.GetPosition() for p in f.Pads() if p.GetNumber() == n))
+        x4, y4 = 4 * -px, self.stag[4]
+        # supply: the pull-up's supply pad left, then diagonally into pad 12
+        r1, p12 = sp(R1p, '1'), pxy('12')
+        k = abs(r1[1] - p12[1])                                         # (pad 12 lies left of the pull-up and below it)
+        self.track([r1, (p12[0] + k, r1[1]), p12], '3V3')
+        # output: from the pull-up's sensor pad down beside C5's link (CLR from it), diagonally to pad 11's height, into it
+        r2, p11 = sp(R1p, '2'), pxy('11')
+        xc5 = x4 - 8.0                                                   # C5's link down to pad 10 (wire_far_side)
+        xh = xc5 - W - self.CLR
+        assert xh <= r2[0] + 0.4, 'the output link would leave the pull-up\'s pad sideways'
+        self.track([r2, (xh, r2[1] + (r2[0] - xh)), (xh, p11[1] - 0.65), (xh - 0.65, p11[1]), p11], 'HALL')
+        # ground under the module's USB end: the capacitor's pad up to a via on the lane, the tweezers pad up to it, a via
+        # beside pad 13
+        y_gnd = self.top + 0.5 + 0.05 + h
+        c2, p13 = sp(C1, '2'), pxy('13')
+        vg = (c2[0], y_gnd)
+        self.track([c2, vg], 'GND'); self.via(*vg, 'GND')
+        self.track([self.tp, (self.tp[0], y_gnd), vg], 'GND', pcbnew.B_Cu)
+        self.track([(fv, y_gnd), (fv, p13[1])], 'GND', pcbnew.B_Cu)
+        self.via(fv, p13[1], 'GND'); self.track([(fv, p13[1]), p13], 'GND')
+        # the battery's minus pad
+        sw15 = next(f for f in self.b.GetFootprints() if f.GetReference() == 'SW15')
+        cx15 = T(sw15.GetPosition().x)
+        tab_r = max(bb(p)[2] for p in sw15.Pads() if p.GetNumber() == '3' and p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and bb(p)[2] < cx15)
+        xg = tab_r + self.CLR + h + 0.1                                 # right of the inner column's left-hand tabs
+        y3 = y4 + 2 * py - 8.11                                          # R3's link from the third key's row via
+        yx = y3 + c + self.CLR + c + 0.21                                # just below it
+        xv, yv = self.vx + h + self.CLR + c, (pxy('11')[1] + pxy('12')[1]) / 2
+        gap = bb(smd('11'))[1] - bb(smd('12'))[3]
+        assert gap >= W + 2 * self.CLR, 'pads 11 and 12 too close for ground between them'
+        yd = yv + (xg - xv)
+        assert y4 - 8.11 + c + self.CLR + h <= yv, 'the inner column\'s top key too low: R1\'s link would cross ground\'s way to pad 13'
+        lanes_top = uy + 2.95                                            # where the topmost climbing lane turns under the module
+        assert yd - (xg - self.upx[0]) + c + self.CLR <= lanes_top - c, 'ground\'s diagonal would meet the climbing lanes\' tops'
+        bm = next(p for p in self.bp.Pads() if p.GetNumber() == '1'); b1 = P(bm.GetPosition())
+        self.track([b1, (b1[0], yx), (xg, yx)], 'GND'); self.via(xg, yx, 'GND')
+        self.track([(xg, yx), (xg, yd), (xv, yv)], 'GND', pcbnew.B_Cu); self.via(xv, yv, 'GND')
+        self.track([(xv, yv), (fv, yv), (fv, p13[1])], 'GND')
+
+    def wire_rest(self, rules):
+        """Draw a half's remaining links by its rules, whole or not at all: each rule checks that the layout it is drawn
+        for holds (the stagger moves the inner column against the controller), and when one does not, nothing of the set is
+        drawn and the links are left to the router (generator/route.py), as on the ortholinear and Ergonaut-like presets. -> None,
+        or why not."""
+        self.pending = []
+        try:
+            rules()
+        except (AssertionError, StopIteration) as e:
+            self.pending = None
+            why = str(e) or 'a gap between the inner column\'s tabs the rule needs is not there'
+            print(f'links left to the router: {why}')
+            return why
+        items, self.pending = self.pending, None
+        for it in items:
+            if it[0] == 'track': self.track(*it[1:])
+            else: self.via(*it[1:])
+        return None
+
     def run(self, out):
         keys = self.key_positions()
         for i, (c, r, x, y) in enumerate(keys, 1): self.add_key(i, c, r, x, y)
         self.wire_columns(keys); self.wire_rows(keys)
         self.add_tower(keys)
         self.wire_column_bus()
+        self.left_open = self.wire_rest(self.wire_left_rest if self.s > 0 else self.wire_right_rest)
         self.add_outline(keys)
         hits = keepout_hits(self.b)
         if hits: raise SystemExit(f'tracks drawn by rule inside a keep-out area: {hits}')
@@ -602,6 +817,19 @@ class Gen:
         pcbnew.SaveBoard(out, self.b)
         print(f'tower rises {self.tower_bump:.1f} mm above the keys; battery pocket {self.battery}')
         return keys
+
+def lower_cut(u):
+    """The controller footprint's lower cut-out, round its pad 17, as a box (x0, y0, x1, y1): the Edge.Cuts drawings that lie
+    wholly more than 5 mm below the module's centre (the window cut beneath the module ends 1.6 mm below it; the cut-out
+    starts 9.5 below). Drawings were once taken by their centres below the module's centre, which took in the window's
+    lower edges too: harmless where only the box's right and bottom sides were read (the right half), wrong for its left
+    and top."""
+    T = pcbnew.ToMM
+    uy = T(u.GetPosition().y)
+    low = [g.GetBoundingBox() for g in u.GraphicalItems() if g.GetLayer() == pcbnew.Edge_Cuts and T(g.GetBoundingBox().GetTop()) > uy + 5]
+    if not low: raise ValueError('the controller footprint has no lower cut-out')
+    return (T(min(b.GetLeft() for b in low)), T(min(b.GetTop() for b in low)), T(max(b.GetRight() for b in low)), T(max(b.GetBottom() for b in low)))
+
 
 def outline_fault(ps):
     """Why a rounded board outline can't be the board's edge, or None: it crosses itself, or it is not one outline. The
@@ -689,6 +917,16 @@ def selftest():
     r.SetPosition(V(-1.5, g3.below(s, r))); r.BuildCourtyardCaches()
     gap = pcbnew.ToMM(r.GetCourtyard(pcbnew.F_CrtYd).BBox().GetTop() - s.GetCourtyard(pcbnew.F_CrtYd).BBox().GetBottom())
     res['below: the courtyards CY_GAP apart'] = abs(gap - Gen.CY_GAP) < 1e-6
+    # links drawn by rule, whole or not at all: a set whose second rule refuses leaves nothing on the board (planted); one
+    # whose rules all hold is drawn
+    g4 = Gen.__new__(Gen); g4.b = pcbnew.BOARD(); g4.nets = {}
+    def refused():
+        g4.track([(0, 0), (5, 0)], 'X'); g4.via(5, 0, 'X')
+        assert False, 'planted'
+    why = g4.wire_rest(refused)
+    res['links by rule: a refused set draws nothing (planted)'] = why == 'planted' and len(list(g4.b.GetTracks())) == 0
+    g4.wire_rest(lambda: (g4.track([(0, 0), (5, 0)], 'X'), g4.via(5, 0, 'X')))
+    res['links by rule: a set whose rules hold is drawn'] = len(list(g4.b.GetTracks())) == 2
     for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
     sys.exit(0 if all(res.values()) else 1)
 

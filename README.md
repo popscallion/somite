@@ -30,16 +30,15 @@ the history keeps them, and [Delta Omega's repository](https://github.com/unspec
 
 These parts of Somite still come from Delta Omega:
 
-- The footprints for the switch, the controller, the reset button and the battery pads, kept in
+- The footprints for the switch, the controller and the battery pads, kept in
   [`generator/footprints/`](./generator/footprints/). The generator changes some of them as it places them: it removes
   the switch's diode pads, since each diode is a separate part, enlarges the switch's two contact pads so they are
   easier to solder, and spreads the battery pads apart so the battery's bare leads cannot touch.
 - The board's design settings: two copper layers, the stackup and the solder-mask expansion.
-- The wiring drawn for each key, and the left half's row and column pins on the controller.
+- The wiring drawn for each key, and the left half's column pins on the controller.
 
-Two of those footprints are linked to MIT-licensed projects: the reset button's comes from ceoloide/ergogen-footprints,
-and the switch's partly matches one in pashutk/Cherry_MX_ULP in shape. [`NOTICE.md`](./NOTICE.md) carries both
-notices.
+One of those footprints is linked to an MIT-licensed project: the switch's partly matches one in pashutk/Cherry_MX_ULP
+in shape. [`NOTICE.md`](./NOTICE.md) carries its notice.
 
 
 ## The board generator
@@ -61,12 +60,18 @@ kicad-cli pcb drc somite-left-routed.kicad_pcb
 ```
 
 `somite_gen.py` places every part and draws the key, column, row and controller wiring by rule. It takes the switch,
-controller, reset-button and battery-pad footprints from [`generator/footprints/`](./generator/footprints/), the rest
+controller and battery-pad footprints from [`generator/footprints/`](./generator/footprints/), the rest
 from KiCad's own libraries, and copies the board's design settings from
-[`generator/board-settings.kicad_pcb`](./generator/board-settings.kicad_pcb). `route.py` routes the
-remaining links with the Java build of [Freerouting](https://github.com/freerouting/freerouting) 2.5.0: on the left
-half the rows, the sensor and the power lines, on the right half the sensor and power lines only. It needs KiCad 10
-and a Java runtime.
+[`generator/board-settings.kicad_pcb`](./generator/board-settings.kicad_pcb). On mikecinq, the default preset, it draws
+every link, and `route.py` writes the board unchanged. On the other two presets (ortholinear and Ergonaut-like) some of
+its rules for the controller's last links don't fit the layout; it then draws none of that half's last links and
+`route.py` routes them with the Java build of [Freerouting](https://github.com/freerouting/freerouting) 2.5.0, which
+needs a Java runtime. Everything needs KiCad 10.
+
+On the left half three ways lead past the controller, and each link takes one. The channel between the inner column
+and the controller carries the column bus and the rows; R1 comes down it from the inner column's top key and crosses
+under the controller between its pads 5 and 6. The sensor's links cross under the module's USB end. The two links
+from the inboard thumb key pass the controller's lower cut-out on the right, one on each copper layer.
 
 The right half is the left half's layout mirrored, but its parts are not: the switches fit their footprint only one
 way, and the controller stays on top with its USB-C port at the back. Its D0-D6 pads then face the board edge, so
@@ -86,17 +91,21 @@ The generator refuses an outline its rounding can't make one clean piece rather 
 
 The controller's chip antenna sits in the module's end away from its USB-C port, a little off centre toward D0-D6. The
 generator keeps the module's last 4.5 mm, between its two rows of edge pads, free of copper: a rule area on both
-layers, which KiCad's design check enforces and the router routes round. The tracks that must pass that end (the
-battery's on both halves, and on the right half the two from the inboard thumb key) run along the pad rows, outside
-it, and the generator refuses any track it draws inside it. Seeed gives no keep-out for the module, so the 4.5 mm is
+layers, which KiCad's design check enforces. The tracks that must pass that end (the battery's, and the two from the
+inboard thumb key) run along or outside the pad rows, and the generator refuses any track it draws inside it. Seeed gives no keep-out for the module, so the 4.5 mm is
 an estimate. Parts placed side by side by rule keep their courtyards apart: the sensor's pull-up sits with its
 courtyard 0.1 mm below the sensor's.
+
+There is no reset button. Reset and the bootloader come from the keymap. When the firmware won't start, the way in is
+the controller's reset pad, which sits half across the edge of the window cut beneath the module and can be reached
+from below with the cover off: tweezers from it to the bare ground pad beside it (TP1, on the bottom layer), twice
+for the bootloader.
 
 Each script checks its own checks against faults planted on purpose:
 
 ```sh
-"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins and rounding, the identifiers, the keep-out, placing beside
-"$KICAD_PY" generator/check_wiring.py --selftest    # a diode turned round and two rows swapped are both found
+"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins and rounding, the identifiers, the keep-out, placing beside, links drawn whole or not at all
+"$KICAD_PY" generator/check_wiring.py --selftest    # a diode turned round, two rows swapped and the tweezers pad moved off are found
 ```
 
 Each board half's order files (the Gerbers, drill file, placement and BOM made from its routed board) are frozen by

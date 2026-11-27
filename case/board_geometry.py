@@ -1,5 +1,6 @@
-"""Export what the case is built around from a generated board: outline, keys, controller, battery, reset button,
-and the keycap-opening rule its back edge was drawn from.
+"""Export what the case is built around from a generated board: outline, keys, controller, battery, sleep sensor,
+and the keycap-opening rule its back edge was drawn from. (There is no reset button: reset and the bootloader come from
+the keymap, and the controller's reset pad is reached from below with the cover off.)
 
 Run with KiCad's own Python:
   "$KICAD_PY" case/board_geometry.py BOARD.kicad_pcb OUT.json
@@ -31,8 +32,7 @@ rule = json.loads(props['somite_keycap_openings']) if 'somite_keycap_openings' i
 geo = {
     'board': src, 'thickness': round(mm(b.GetDesignSettings().GetBoardThickness()), 3),
     'outline': outline, 'keys': keys, 'battery': battery,
-    'controller': P(fps['U1'].GetPosition()), 'reset': P(fps['SW_RST1'].GetPosition()),
-    'sensor': P(fps['U2'].GetPosition()), 'keycap_openings': rule,
+    'controller': P(fps['U1'].GetPosition()), 'sensor': P(fps['U2'].GetPosition()), 'keycap_openings': rule,
 }
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 git = lambda *a: subprocess.run(['git', '-C', root, *a], capture_output=True, text=True).stdout.strip()

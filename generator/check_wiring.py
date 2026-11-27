@@ -4,7 +4,8 @@ Run with KiCad's own Python:
   "$KICAD_PY" generator/check_wiring.py BOARD.kicad_pcb [left|right]      (left by default)
 For every key it follows the board's nets from the switch through its diode to a row and a column, to the controller
 pad each reaches, to the XIAO pin on that pad, to the matrix position the firmware scans there, and compares that
-with the position firmware/somite.dtsi gives that key. It also checks the sensor, battery and reset wiring. It reads
+with the position firmware/somite.dtsi gives that key. It also checks the sensor and battery wiring, and the way to reset:
+no reset button, the controller's reset pad alone on its net, and a bare ground pad beside it for tweezers. It reads
 nothing from the generator: keys are placed by where they sit, and pins by Seeed's XIAO pinout.
 Exit 0 when everything matches, 1 with a list of what does not.
   "$KICAD_PY" generator/check_wiring.py --selftest
@@ -81,15 +82,23 @@ def check(b, half):
         if got in seen: bad.append(f'{ref} and {seen[got]} both scan at RC{got}')
         seen[got] = ref
 
-    # the sensor (SOT-23: 1 supply, 2 output, 3 ground), its pull-up and capacitor; battery; reset button
+    # the sensor (SOT-23: 1 supply, 2 output, 3 ground), its pull-up and capacitor; battery; reset: no button, the
+    # controller's reset pad 21 alone on its net, a bare ground pad on the bottom layer within 3 mm of it (tweezers, from below)
     V3, GND, HALL = u1['12'], u1['13'], u1['11']
+    p21 = next(p for p in fps['U1'].Pads() if p.GetNumber() == '21')
+    on_rst = [(f.GetReference(), p.GetNumber()) for f in b.GetFootprints() for p in f.Pads() if p.GetNetname() == p21.GetNetname()]
+    tp = fps.get('TP1')
+    tp_pad = next(iter(tp.Pads()), None) if tp else None
+    near = tp_pad is not None and (tp_pad.GetPosition() - p21.GetPosition()).EuclideanNorm() <= pcbnew.FromMM(3.0)
     checks = [
         ('sensor output on D10', net('U2', '2') == HALL), ('sensor supply on 3V3', net('U2', '1') == V3),
         ('sensor ground', net('U2', '3') == GND), ('pull-up R1 from the sensor output to 3V3', {net('R1', '1'), net('R1', '2')} == {V3, HALL}),
         ('capacitor C1 across 3V3 and ground', {net('C1', '1'), net('C1', '2')} == {V3, GND}),
         ('battery pads on the controller\'s BAT+ pad and ground', {net('BT1', '1'), net('BT1', '2')} == {u1['15'], GND}),
-        ('reset button between the controller\'s reset pad and ground',
-         {net('SW_RST1', n) for n in ('1', '3')} == {u1['21']} and {net('SW_RST1', n) for n in ('2', '4')} == {GND}),
+        ('no reset button', not any(r.startswith('SW_RST') for r in fps)),
+        ('the controller\'s reset pad alone on its net', on_rst == [('U1', '21')]),
+        ('a bare ground pad (TP1) on the bottom layer within 3 mm of the reset pad',
+         near and tp_pad.GetNetname() == GND and tp.GetLayer() == pcbnew.B_Cu),
     ]
     bad += [f'not so: {what}' for what, ok in checks if not ok]
     b.BuildConnectivity()
@@ -120,6 +129,9 @@ def selftest():
     for p in q7: p.SetNet(m6)
     bad = check(b, 'left')[0]
     res['two rows swapped at the controller are found (planted)'] = any('scans it at RC' in x for x in bad)
+    b = pcbnew.LoadBoard(out); tp = next(f for f in b.GetFootprints() if f.GetReference() == 'TP1')
+    tp.SetPosition(tp.GetPosition() + pcbnew.VECTOR2I(pcbnew.FromMM(4.0), 0))
+    res['the tweezers pad moved 4 mm off is found (planted)'] = any('TP1' in x for x in check(b, 'left')[0])
     for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
     return all(res.values())
 

@@ -1,4 +1,6 @@
-"""Route the links the generator leaves open (the rows and the sensor and power lines to the controller) with Freerouting.
+"""Route the links the generator leaves open with Freerouting: on the ortholinear and Ergonaut-like presets, whose layouts
+the generator's rules for the controller's last links do not fit. A board with nothing open (mikecinq, the default) is
+written unchanged, without running it.
 
 Run with KiCad's own Python:
   "$KICAD_PY" generator/route.py IN.kicad_pcb OUT.kicad_pcb   (FREEROUTING_JAR and JAVA override the defaults)
@@ -44,6 +46,16 @@ def fence(bd):
         z.SetDoNotAllowTracks(True); z.SetDoNotAllowVias(True); z.SetDoNotAllowPads(False); z.SetDoNotAllowZoneFills(True)
         z.Outline().Append(ps); bd.Add(z)              # copy in: SetOutline takes ownership Python cannot give
     return len(areas)
+
+# a board the generator drew whole by rule (mikecinq, both halves) has nothing to route: it is written as it is, and
+# Freerouting (and Java) is not run
+whole = pcbnew.LoadBoard(src); whole.BuildConnectivity()
+if whole.GetConnectivity().GetUnconnectedCount(True) == 0:
+    shutil.copyfile(src, out)
+    rules = os.path.splitext(src)[0] + '.kicad_dru'
+    if os.path.exists(rules): shutil.copyfile(rules, os.path.splitext(out)[0] + '.kicad_dru')
+    print('routed ->', out, '| nothing to route: every link drawn by rule; Freerouting not run')
+    sys.exit(0)
 
 work = tempfile.mkdtemp(prefix='somite-route-')
 dsn, ses = os.path.join(work, 'board.dsn'), os.path.join(work, 'board.ses')

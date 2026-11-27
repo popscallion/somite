@@ -9,17 +9,17 @@ Delta Omega's history up to commit `ddba616` (2025-12-05) and its licence ([`LIC
 These parts of Somite are Delta Omega's, by unspecworks, under CERN-OHL-W-2.0:
 
 - The footprints in [`generator/footprints/somite.pretty`](generator/footprints/somite.pretty): the key switch, the
-  Seeed XIAO nRF52840 controller, the reset button and the battery pads, kept as they were on Delta Omega's left board
+  Seeed XIAO nRF52840 controller and the battery pads, kept as they were on Delta Omega's left board
   (rev 4, hand-solder). The generator removes the switch's diode pads, enlarges its contact pads and spreads the battery
   pads apart as it places them.
 - The board's design settings ([`generator/board-settings.kicad_pcb`](generator/board-settings.kicad_pcb)): two copper
   layers, the stackup and the solder-mask expansion.
 - The wiring the generator draws for each key: the tracks and via from the switch to its diode, its row and its column
   (`add_key` in [`generator/somite_gen.py`](generator/somite_gen.py)), and the column link from key to key.
-- The left half's row and column pins on the controller (`XIAO_PINS` in `generator/somite_gen.py`, and
+- The left half's column pins on the controller (`XIAO_PINS` in `generator/somite_gen.py`, and
   [`firmware/somite.dtsi`](firmware/somite.dtsi)).
 
-Two of those footprints are linked to MIT-licensed projects; their notices are under
+One of those footprints is linked to an MIT-licensed project; its notice is under
 [Third-party notices](#third-party-notices).
 
 ## Modifications
@@ -43,37 +43,10 @@ Two of those footprints are linked to MIT-licensed projects; their notices are u
 | 2026-11-20 | Generator: in front of each column's front key the board's edge is now the keycap openings shrunk by the case's 0.35 mm clearance, so the case's wall round the board there is the opening's own; at the outer columns it follows the opening round its front corner and down its side to the key's centre, then steps square back to the copper-derived side. Where the inboard thumb key's opening meets the controller tower's front edge, the board reaches under the opening's outer back corner by 0.46 mm to where its straight side begins. The tower's rectangles now overlap the cells they join instead of relying on the corner rounding to close a 1.1 mm gap (and, on one stagger, a 0.55 mm one); the generator checks that the board is one piece before rounding, with a self-test (`--selftest`). The final rounding adds only the inside corners' fillets. The board records the case clearance in its opening rule. |
 | 2026-11-22 | The generator no longer reads Delta Omega's left board. The four footprints it took from that board (switch, controller, reset button, battery pads) are kept unchanged in `generator/footprints/somite.pretty`, with a note on where each came from, and the board's design settings in `generator/board-settings.kicad_pcb`. The boards it writes are unchanged. Delta Omega's original files that nothing here used any more are removed from the tree, and the history keeps them: its PCB and Gerber files, case STEP files and thread drawings, build guides, photos, and the READMEs for them. `LICENSE.md` stays. MIT notices added for the reset-button and switch footprints. README rewritten to present Somite as its own design, with a short note on what comes from Delta Omega. |
 | 2026-11-25 | Generator: every item on a board gets an identifier derived from what it is, so a preset gives the same board on every run, routed or not (the copies of a kept footprint had shared the library's identifiers); a board outline whose rounding fails is refused instead of cut with square corners; `--selftest` for the generator and the wiring check, each with planted faults. The board geometry export records the commit, uncommitted changes and the board's hash. |
+| 2026-11-27 | Generator: every link of the default preset's two halves drawn by rule, so `route.py` has nothing to route there and Freerouting does not run; on the other two presets, whose layouts some of the rules don't fit, a half's remaining links are drawn whole or not at all and the rest still routed with Freerouting. The left half's rows R1, R2 and R3 move to the controller's D8, D5 and D6, in the order the links reach it (`firmware/somite.dtsi` follows); R1 crosses under the controller between its pads 5 and 6, R4 and C6 pass its lower cut-out on the right, one on each layer, and the sensor's links cross under its USB end. No reset button: the button, its tracks and its via go; reset and the bootloader come from the keymap, and a bare ground pad on the bottom layer beside the controller's reset pad takes tweezers from below with the cover off (the wiring check checks it). The reset button's footprint and its MIT notice are removed. The sensor's ground on the left half runs by vias on the bottom layer. The geometry export and the case scripts no longer read a reset button. |
 | 2026-11-26 | Generator: a copper keep-out over the controller's antenna end (the module's last 4.5 mm, between its rows of edge pads) on both layers, which the design check enforces and the router routes round; the battery's track on both halves, and on the right half the two tracks from the inboard thumb key, re-drawn round it along the pad rows; a track the generator draws inside it is refused. The sensor's pull-up is placed with its courtyard clear of the sensor's (they had overlapped by 0.017 mm²). |
 
 ## Third-party notices
-
-`generator/footprints/somite.pretty/reset_switch_smd_side.kicad_mod` is the footprint generated by
-`reset_switch_smd_side.js` in [ceoloide/ergogen-footprints](https://github.com/ceoloide/ergogen-footprints): its pads
-and holes match that script's, and the library name it carried on Delta Omega's board (`ceoloide:`) names that source.
-
-```text
-MIT License
-
-Copyright (c) 2023 Marco Massarelli
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
 
 `generator/footprints/somite.pretty/GENERIC_ULP_HANDSOLDER.kicad_mod`, the switch footprint: its outline, courtyard,
 label position and two locating holes match `Cherry_ULP.pretty/Cherry_ULP_SMD.kicad_mod` in
