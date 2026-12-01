@@ -508,8 +508,10 @@ class Gen:
         fy = t3[3] + self.KEYCAP[1] / 2 + self.CAP_CLEAR - self.GAP
         # (joined with the edges drawn from the openings, after the key cells give way to the front edge: as a cell it was cut
         # back there too, and left a notch by the front edge's corner)
-        self.tower_foot = ((t3[2], min(self.tower_front, cy0) - self.JOIN, x1, fy) if self.s > 0 else
-                           (-x1, min(self.tower_front, cy0) - self.JOIN, t3[2], fy))
+        # (from past the tower cell's own rounded corner, 0.8: begun JOIN above its foot, it left the arc's top as a 0.01 mm
+        # dent in the edge on ergonaut)
+        y0 = min(self.tower_front, cy0) - self.JOIN - 1.0
+        self.tower_foot = ((t3[2], y0, x1, fy) if self.s > 0 else (-x1, y0, t3[2], fy))
 
     # ---- column links to the controller -----------------------------------------------------------------
     LANE = [6.2, 6.87, 7.54, 8.21]     # bus lanes for C1-C4, mm below each column's bottom-row key
