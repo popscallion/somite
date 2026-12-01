@@ -210,7 +210,8 @@ class Gen:
 
     # ---- outline ----------------------------------------------------------------------------------------
     # The case's keycap openings: each keycap's footprint plus CAP_CLEAR, square, then the outside corners rounded
-    # CAP_R_OUT and the inside ones CAP_R_IN. Behind the back row of keys the board's edge is these openings grown by SEAT,
+    # CAP_R_OUT and the inside ones CAP_R_IN (SEAT plus the board's inside radius, so the board can follow them), the
+    # outside one giving way where a step is too short for both. Behind the back row of keys the board's edge is these openings grown by SEAT,
     # so the case holds the board down on a ledge of one width all along the back: SEAT plus the case's 0.35 mm clearance
     # around the board is 0.81 mm, over the 0.8 mm printed minimum. Drawn from the key cells instead, the edge ran 0.46 mm
     # outside the openings along the back but 0.5 mm inside them up each step between columns, so the two outlines
@@ -224,13 +225,18 @@ class Gen:
     # past the battery, wherever the stagger puts that key), the board reaches under the opening's outer back corner by SEAT
     # too, to where the opening's straight side begins (tower_corner).
     KEYCAP = (17.5, 16.5)        # keycap footprint (x, y), centred on the switch
-    CAP_CLEAR, CAP_R_OUT, CAP_R_IN, SEAT = 0.75, 1.5, 0.75, 0.46
+    CAP_CLEAR, CAP_R_OUT, SEAT = 0.75, 1.5, 0.46
+    IN_R = 0.8                   # mm: the board's inside corners. The board house's router leaves about 0.5 at an inside corner
+                                 # (JLC support, relayed 2023; not on its current pages), so 0.8 keeps 0.3 over it
+    CAP_R_IN = SEAT + IN_R       # the openings' inside corners: the board, SEAT outside them, then follows them with IN_R
+                                 # (1.26). At R0.75 it could not: 0.29 is under the router's 0.5
+    CAP_R_MIN = 1.15 - SEAT      # the least an opening's outside corner may give way to: the board's corner SEAT outside it
+                                 # is then OUT_R (0.69)
     GAP = 0.35                   # the case's clearance around the board, each side
     ACC = 0.002                  # arc tolerance for the whole outline, well under SEAT's 0.01 mm over the minimum
     JOIN = 0.5                   # how far a rectangle reaches into the one it joins (joins overlap; edges never only touch)
-    FRONT_CUT = 1.5              # the key cells give way to the front edge this far past a front key's centre: more than the
-                                 # outside corner rounding (OUT_R), which the cut cells get before the front edge joins (a
-                                 # round reaching past the front edge's start would leave its arc's end as a dent there)
+    FRONT_CUT = 1.5              # the key cells give way to the front edge this far past a front key's centre, inside the front
+                                 # edge's own rectangle (which reaches 9.46 past it), so the cut leaves no edge of its own
 
     def rect_set(self, rects):
         ps = pcbnew.SHAPE_POLY_SET()
@@ -240,22 +246,35 @@ class Gen:
         ps.Simplify(); return ps
 
     def openings(self, keys):
+        """The case's keycap openings, rounded once (round_once): each keycap's footprint grown by CAP_CLEAR, square, its
+        outside corners CAP_R_OUT and its inside ones CAP_R_IN; where a step between two keys is too short for both, the
+        outside corner gives way (never under CAP_R_MIN), since the board follows the inside one. -> (SHAPE_POLY_SET,
+        [(x, y, radius, outside) in mm for every corner])"""
         hx, hy = self.KEYCAP[0] / 2 + self.CAP_CLEAR, self.KEYCAP[1] / 2 + self.CAP_CLEAR
         caps = self.rect_set([(x - hx, y - hy, x + hx, y + hy) for (_, _, x, y) in keys])   # square: rectangles grown
-        RND, acc, out = pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(self.ACC), pcbnew.SHAPE_POLY_SET()
+        out, corners = pcbnew.SHAPE_POLY_SET(), []
+        rule = lambda x, y, convex: self.CAP_R_OUT if convex else self.CAP_R_IN
         for i in range(caps.OutlineCount()):                 # each opening on its own, as the case cuts them
             assert caps.HoleCount(i) == 0, 'a keycap opening with a hole'
             q = pcbnew.SHAPE_POLY_SET(); q.AddOutline(caps.Outline(i))
-            q.Deflate(MM(self.CAP_R_OUT), RND, acc); q.Simplify(); q.Inflate(MM(self.CAP_R_OUT), RND, acc); q.Simplify()
-            q.Inflate(MM(self.CAP_R_IN), RND, acc); q.Simplify(); q.Deflate(MM(self.CAP_R_IN), RND, acc); q.Simplify()
-            out.BooleanAdd(q)
-        out.Simplify(); return out
+            r_, c_ = round_once(q, rule, self.CAP_R_MIN, MM(self.ACC), with_kind=True)
+            out.AddOutline(r_.Outline(0)); corners += c_
+        return out, corners
+
+    def seated(self, keys):
+        """The board where it follows the openings, sharp: each keycap's footprint grown by CAP_CLEAR and SEAT, square (the
+        openings' own rectangles grown by SEAT). Its corners are rounded once with the rest of the outline (round_once), each
+        the opening's corner offset by SEAT, so the board is the openings grown by SEAT there and the ledge over it one width
+        all round. (Until 2026-12-01 the openings were rounded first and grown by SEAT, and every corner they brought arrived
+        as an arc that the later passes could not treat like the others: the folds `unfold` dropped, the 0.8 mm corners
+        `fillet_corners` passed over.)"""
+        hx, hy = self.KEYCAP[0] / 2 + self.CAP_CLEAR + self.SEAT, self.KEYCAP[1] / 2 + self.CAP_CLEAR + self.SEAT
+        return self.rect_set([(x - hx, y - hy, x + hx, y + hy) for (_, _, x, y) in keys])
 
     def back_edge(self, keys):
         """The board behind the back row: the openings grown by SEAT, within each finger column's own strip behind its
         back key's centre (sides as its key cells, so the outer columns keep their copper-derived sides)."""
-        grown = self.openings(keys)
-        grown.Inflate(MM(self.SEAT), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(self.ACC)); grown.Simplify()
+        grown = self.seated(keys)
         zone = []
         side = self.KEYCAP[0] / 2 + self.CAP_CLEAR + self.SEAT        # the outer column's seated side (its corner the openings')
         for (c, r, x, y) in keys:
@@ -271,8 +290,7 @@ class Gen:
         seated all round), within the column's strip in front of that key's centre (sides as its key cells, the outer
         columns' as the openings plus SEAT); and the strips from FRONT_CUT
         past those centres, where the key cells give way to it."""
-        inner = self.openings(keys)
-        inner.Inflate(MM(self.SEAT), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(self.ACC)); inner.Simplify()
+        inner = self.seated(keys)
         front = {}
         for (c, r, x, y) in keys:
             if c not in front or y > front[c][1]: front[c] = (x, y)
@@ -320,6 +338,7 @@ class Gen:
                                  # corner's fillet (a 150-degree corner's adds 0.004; a flatter one's lies under 0.02 mm deep)
     OUT_R = 1.15                 # mm: the least radius of an outside corner. The case's pocket rounds its corners 1.5 mm and
                                  # keeps GAP round the board, so a board corner tighter than 1.5 - GAP would meet its wall
+    assert abs(CAP_R_MIN + SEAT - OUT_R) < 1e-9
 
     def joins(self, plain):
         """Why the board is not one piece by its own shapes, or None: more than one outline, a hole, or the inside rounding
@@ -336,7 +355,8 @@ class Gen:
     def add_outline(self, keys):
         props = self.b.GetProperties()
         props['somite_keycap_openings'] = json.dumps({'keycap': list(self.KEYCAP), 'clear': self.CAP_CLEAR,
-                                                     'r_out': self.CAP_R_OUT, 'r_in': self.CAP_R_IN, 'seat': self.SEAT,
+                                                     'r_out': self.CAP_R_OUT, 'r_in': self.CAP_R_IN, 'fit': 'outside',
+                                                     'r_min': self.CAP_R_MIN, 'seat': self.SEAT,
                                                      'gap': self.GAP})
         self.b.SetProperties(props)
         # in front of the front keys the key cells give way to the openings grown by SEAT
@@ -346,34 +366,29 @@ class Gen:
         plain = pcbnew.SHAPE_POLY_SET(ps); plain.BooleanAdd(back); plain.Simplify()
         why = self.joins(plain)
         if why: raise SystemExit(f'board outline not one piece by its shapes: {why}')
-        r, acc, RND = MM(0.8), MM(self.ACC), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS
-        assert self.FRONT_CUT > self.OUT_R
-        ro = MM(self.OUT_R)
-        ps.Inflate(r, RND, acc); ps.Simplify(); ps.Deflate(r, RND, acc); ps.Simplify()   # round the inside corners
-        # and the outside ones, OUT_R: the cells' corners that stay on the edge (the tower's back corners) are arcs already,
-        # which fillet_corners passes over (rounded 0.8 here, they sat inside the pocket's 1.5 mm corners 0.21 from its wall)
-        ps.Deflate(ro, RND, acc); ps.Simplify(); ps.Inflate(ro, RND, acc); ps.Simplify()
-        # the edges drawn from the openings (back, tower corner, front) join after the cells' outside corners are rounded:
-        # their own outside corners are the openings' (grown 1.96 mm, shrunk 1.15), and where one meets an outer side the
-        # corner stays square, so the case's walls part square: at the back the ledge over the board ends square against the
-        # opening (rounded, it tapered under its 0.8 mm minimum for almost a millimetre); at the front the pocket leaves the
-        # opening's side square. The inside corners they make are rounded after.
-        ps.BooleanAdd(back); ps.Simplify()
-        # the inside corners these make get the fillets a rounding adds, and only those: rounding the whole outline again
-        # redrew every arc from the openings, leaving points 1-80 nm apart that KiCad reads as the outline crossing itself
-        c = pcbnew.SHAPE_POLY_SET(ps); c.Inflate(r, RND, acc); c.Simplify(); c.Deflate(r, RND, acc); c.Simplify()
-        c.BooleanSubtract(ps); c.Simplify()
-        for i in range(c.OutlineCount()):
-            if c.Outline(i).Area() / 1e12 > self.FILLET_MIN:
-                f = pcbnew.SHAPE_POLY_SET(); f.AddOutline(c.Outline(i)); ps.BooleanAdd(f)
-        ps.Simplify()
-        # (a patch, its cause named: where an inside corner's fillet ends on another arc, at the steps between the columns'
-        # back edges, the union interleaves the two arcs' points and one turns back 0.02-0.09 mm, a fold the case's pocket
-        # magnified into a spike. Its points that turn back are dropped; outline_fault refuses any fold left)
-        ps = unfold(ps)
-        # every outside corner at least OUT_R: the corners the openings' edges make with an outer side (square until now) are
-        # filleted in the outline's own points (a polygon rounding redraws every arc a few nm off and the outline crosses itself)
-        ps = fillet_corners(ps, MM(self.OUT_R), MM(self.ACC))
+        # (2026-12-01) drawn sharp and rounded once: every corner of the joined rectangles takes its radius by one rule. Where
+        # the board follows an opening it is that opening's corner offset by SEAT (concentric: the board is the openings
+        # grown by SEAT there, their short steps' give included); elsewhere an outside corner OUT_R and an inside one IN_R.
+        # It replaces the rounding in passes (the cells rounded, the openings' edges joined, the fillets they made added,
+        # folds dropped, the corners left square filleted), whose arcs met arcs drawn apart
+        _, oc = self.openings(keys)
+        S, follows = self.SEAT, {}
+        def rule(x, y, convex):
+            # a corner SEAT diagonally out from an opening's corner of the same kind is that corner offset: the opening's
+            # radius plus SEAT outside, less SEAT inside (concentric); any other corner the board's own
+            for ox, oy, r, out_ in oc:
+                if out_ == convex and abs(abs(x - ox) - S) < 1e-4 and abs(abs(y - oy) - S) < 1e-4:
+                    follows[(round(x, 4), round(y, 4))] = r + S if convex else r - S
+                    return follows[(round(x, 4), round(y, 4))]
+            return self.OUT_R if convex else self.IN_R
+        ps, corners = round_once(plain, rule, self.OUT_R, MM(self.ACC))
+        if gave_way(corners, follows):
+            raise SystemExit(f'board outline: corners that follow an opening gave way (no longer concentric with it): {gave_way(corners, follows)[:3]}')
+        props = self.b.GetProperties()
+        props['somite_outline_sharp'] = json.dumps({'points': [[round(x, 6), round(y, 6)] for x, y, _ in corners],
+                                                    'radii': [round(r, 6) for _, _, r in corners],
+                                                    'rule': {'out_r': self.OUT_R, 'in_r': self.IN_R, 'seat': self.SEAT}})
+        self.b.SetProperties(props)
         why = outline_fault(ps)
         tight = tight_corners(ps, MM(self.OUT_R - self.ACC))
         if tight and not why: why = f'outside corners tighter than {self.OUT_R} mm at {[(round(x, 2), round(y, 2), round(r, 3)) for x, y, r in tight[:4]]}'
@@ -905,55 +920,73 @@ def folds(ps):
     return [(P[i][0] / 1e6, P[i][1] / 1e6) for i in range(n) if abs(_turn(P[i - 1], P[i], P[(i + 1) % n])) > FOLD_TURN]
 
 
-def unfold(ps):
-    """ps's one outline less every point that turns back on itself, dropped one at a time, the sharpest first."""
+def round_once(ps, rule, least, acc, with_kind=False):
+    """(2026-12-01) The one outline of ps, straight-edged (the board's rectangles joined), with every corner replaced by its
+    tangent arc, drawn once: rule(x, y, convex) -> the corner's radius in mm. Where a step is too short for both its arcs,
+    the outside (convex) corner takes what the inside one leaves, never less than `least` (mm); two outside corners share
+    an edge evenly; an inside corner short of room is refused. Each arc within acc (nm) of its circle, its ends on the
+    edges themselves. -> (SHAPE_POLY_SET, [(x, y, radius) in mm, for each corner of the sharp outline]; with_kind, each
+    corner also says whether it is an outside one)"""
+    import math
+    if ps.OutlineCount() != 1 or ps.HoleCount(0): raise SystemExit(f'board outline: {ps.OutlineCount()} outlines, not one to round')
     P = _points(ps)
-    while True:
+    while True:                                          # (points on a straight line through their neighbours are no corner)
         n = len(P)
-        t = [abs(_turn(P[i - 1], P[i], P[(i + 1) % n])) for i in range(n)]
-        i = max(range(n), key=lambda k: t[k])
-        if t[i] <= FOLD_TURN: break
-        P.pop(i)
-    ch = pcbnew.SHAPE_LINE_CHAIN()
-    for x, y in P: ch.Append(int(x), int(y))
+        k = [i for i in range(n) if abs(_turn(P[i - 1], P[i], P[(i + 1) % n])) > 1e-6]
+        if len(k) == n: break
+        P = [P[i] for i in k]
+    n = len(P)
+    area2 = sum(P[i][0] * P[(i + 1) % n][1] - P[(i + 1) % n][0] * P[i][1] for i in range(n))
+    sgn = 1.0 if area2 > 0 else -1.0
+    turn = [math.radians(_turn(P[i - 1], P[i], P[(i + 1) % n])) * sgn for i in range(n)]
+    convex = [t > 0 for t in turn]
+    tan_ = [math.tan(abs(t) / 2) for t in turn]
+    L = [math.dist(P[i], P[(i + 1) % n]) for i in range(n)]
+    rad = [rule(P[i][0] / 1e6, P[i][1] / 1e6, convex[i]) * 1e6 for i in range(n)]
+    for i in range(n):                                   # the outside corners yield where a step is too short
+        if not convex[i]: continue
+        room = min((L[e] / 2 if convex[j] else L[e] - rad[j] * tan_[j]) for e, j in (((i - 1) % n, (i - 1) % n), (i, (i + 1) % n)))
+        r = min(rad[i], room / tan_[i])
+        if r < least * 1e6 - acc:
+            raise SystemExit(f'board outline: no room for an outside corner of {least} mm at ({P[i][0] / 1e6:.2f}, {P[i][1] / 1e6:.2f}) '
+                             f'(its edges {L[(i - 1) % n] / 1e6:.3f}, {L[i] / 1e6:.3f} mm)')
+        rad[i] = r
+    for i in range(n):
+        j = (i + 1) % n
+        if L[i] < rad[i] * tan_[i] + rad[j] * tan_[j] - 1:
+            raise SystemExit(f'board outline: an edge {L[i] / 1e6:.3f} mm long at ({P[i][0] / 1e6:.2f}, {P[i][1] / 1e6:.2f}) cannot hold its two arcs')
+    out = []
+    for i in range(n):
+        a, b, c = P[i - 1], P[i], P[(i + 1) % n]
+        lu = L[(i - 1) % n]; ux, uy = (b[0] - a[0]) / lu, (b[1] - a[1]) / lu
+        t = rad[i] * tan_[i]; t1 = (b[0] - ux * t, b[1] - uy * t)
+        side = sgn if convex[i] else -sgn                  # the centre lies inside the board at an outside corner, outside it at an inside one
+        cx, cy = t1[0] - uy * side * rad[i], t1[1] + ux * side * rad[i]
+        a0 = math.atan2(t1[1] - cy, t1[0] - cx); sw = turn[i] * sgn
+        steps = max(2, math.ceil(abs(sw) / (2 * math.acos(max(-1.0, 1 - acc / rad[i])))))
+        out += [(cx + rad[i] * math.cos(a0 + sw * q / steps), cy + rad[i] * math.sin(a0 + sw * q / steps)) for q in range(steps + 1)]
+    ch = pcbnew.SHAPE_LINE_CHAIN(); last = None
+    for x, y in out:
+        q = (int(round(x)), int(round(y)))
+        if q != last: ch.Append(*q); last = q
     ch.SetClosed(True)
-    res = pcbnew.SHAPE_POLY_SET(); res.AddOutline(ch); res.Simplify()
-    return res
+    res = pcbnew.SHAPE_POLY_SET(); res.AddOutline(ch)
+    return res, [(P[i][0] / 1e6, P[i][1] / 1e6, rad[i] / 1e6) + ((convex[i],) if with_kind else ()) for i in range(n)]
+
+
+def gave_way(corners, wanted):
+    """The corners round_once rounded tighter than they were asked to: wanted {(x, y) mm rounded to 4: radius}, corners
+    round_once's. Where the board follows an opening its corner is that corner offset, and must not give way again (it
+    would leave the opening's centre). -> [(x, y, asked, got)]"""
+    out = []
+    for x, y, r, *_ in corners:
+        w = wanted.get((round(x, 4), round(y, 4)))
+        if w is not None and abs(w - r) > MIN_SEG / 1e6: out.append((x, y, w, r))   # (under MIN_SEG: the nm grid, not a give)
+    return out
 
 
 CORNER_TURN = 30.0      # degrees: one point of an outline turning more than this is a corner, not a step along an arc (whose
                         # points turn a few degrees each at the board's radii and accuracy)
-
-
-def fillet_corners(ps, r, acc):
-    """The one outline of ps with each outside corner (a point turning more than CORNER_TURN outward) replaced by an arc of
-    radius r tangent to its two edges, its tangent points on the edges themselves and the arc within acc of a circle. A
-    corner whose edges are too short for the arc is refused, never cut smaller. -> SHAPE_POLY_SET"""
-    import math
-    P = _points(ps); n = len(P)
-    area2 = sum(P[i][0] * P[(i + 1) % n][1] - P[(i + 1) % n][0] * P[i][1] for i in range(n))
-    sgn = 1.0 if area2 > 0 else -1.0                     # outward turns have the outline's own sense
-    out = []
-    for i in range(n):
-        a, b, c = P[i - 1], P[i], P[(i + 1) % n]
-        u = (b[0] - a[0], b[1] - a[1]); v = (c[0] - b[0], c[1] - b[1])
-        lu, lv = math.hypot(*u), math.hypot(*v)
-        turn = math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]) * sgn
-        if turn <= math.radians(CORNER_TURN): out.append(b); continue
-        t = r * math.tan(turn / 2)
-        if t > lu or t > lv: raise SystemExit(f'board outline: a corner at ({b[0] / 1e6:.2f}, {b[1] / 1e6:.2f}) mm has edges too short for its {r / 1e6} mm round')
-        ux, uy, vx, vy = u[0] / lu, u[1] / lu, v[0] / lv, v[1] / lv
-        t1 = (b[0] - ux * t, b[1] - uy * t)
-        nx, ny = -uy * sgn, ux * sgn                     # into the board from the first edge
-        cx, cy = t1[0] + nx * r, t1[1] + ny * r
-        steps = max(2, math.ceil(turn / (2 * math.acos(max(-1.0, 1 - acc / r)))))
-        a0 = math.atan2(t1[1] - cy, t1[0] - cx)
-        out += [(cx + r * math.cos(a0 + sgn * turn * k / steps), cy + r * math.sin(a0 + sgn * turn * k / steps)) for k in range(steps + 1)]
-    new = pcbnew.SHAPE_LINE_CHAIN()
-    for x, y in out: new.Append(int(round(x)), int(round(y)))
-    new.SetClosed(True)
-    res = pcbnew.SHAPE_POLY_SET(); res.AddOutline(new); res.Simplify()
-    return res
 
 
 SPAN = 50000            # nm: an outline point's radius is read from the circle through it and the points at least this far
@@ -963,9 +996,9 @@ SPAN = 50000            # nm: an outline point's radius is read from the circle 
 
 def tight_corners(ps, r):
     """Where the one outline of ps turns outward on an arc tighter than r (nm), or on a corner no arc rounds:
-    [(x, y, radius) in mm]. fillet_corners rounds only the corners one point makes; this reads every point. Where the next
-    point lies further than the span at which a turn of CORNER_TURN reads as r, the radius is read at that span along the
-    edge: a corner turning more than CORNER_TURN is found, a smaller turn is not a corner (fillet_corners' own rule)."""
+    [(x, y, radius) in mm]. It reads every point, whatever drew the outline. Where the next point lies further than the
+    span at which a turn of CORNER_TURN reads as r, the radius is read at that span along the edge: a corner turning more
+    than CORNER_TURN is found, a smaller turn is not a corner."""
     import math
     P = _points(ps); n = len(P)
     area2 = sum(P[i][0] * P[(i + 1) % n][1] - P[(i + 1) % n][0] * P[i][1] for i in range(n))
@@ -1051,33 +1084,53 @@ def selftest():
     res['outline: two pieces are refused'] = outline_fault(two) is not None
     res['outline: one crossing itself is refused'] = outline_fault(bow) is not None
     res['outline: one plain piece is kept'] = outline_fault(Gen.rect_set(g, [(0, 0, 10, 10)])) is None
-    # the outside corners: a square corner takes an exact OUT_R round (the area a quarter circle's corner leaves), its arc's
-    # ends on its edges; a corner whose edges are too short for it is refused; a fold is dropped, and refused if left
+    # the outline drawn once (round_once): a square takes an exact OUT_R round at each corner (the area a quarter circle's
+    # corner leaves), nothing tighter than OUT_R and no fold; a 2.3 mm step (a column step's) keeps IN_R at its inside
+    # corner and gives its outside corner the rest, 1.5; a corner of a seated rectangle takes SEAT_R; a step with no room
+    # for an outside corner of OUT_R is refused (planted)
     import math
-    sq = fillet_corners(Gen.rect_set(g, [(0, 0, 10, 10)]), MM(Gen.OUT_R), MM(0.002))
-    want = 100 - 4 * (1 - math.pi / 4) * Gen.OUT_R ** 2
-    res['corners: a square board takes OUT_R at each corner'] = abs(sq.Outline(0).Area() / 1e12 - want) < 0.01 and outline_fault(sq) is None
     def poly(pts):
         p = pcbnew.SHAPE_POLY_SET(); p.NewOutline()
         for x, y in pts: p.Append(MM(x), MM(y))
         return p
-    step = poly([(0, 0), (10, 0), (10, 10), (5.5, 10), (5.5, 10.5), (0, 10.5)])     # a 0.5 mm step: too short for its rounds
-    try: fillet_corners(step, MM(Gen.OUT_R), MM(0.002)); refused = False
+    plain_rule = lambda x, y, cv: Gen.OUT_R if cv else Gen.IN_R
+    sq, _ = round_once(Gen.rect_set(g, [(0, 0, 10, 10)]), plain_rule, Gen.OUT_R, MM(Gen.ACC))
+    want = 100 - 4 * (1 - math.pi / 4) * Gen.OUT_R ** 2
+    res['round once: a square takes OUT_R at each corner'] = abs(sq.Outline(0).Area() / 1e12 - want) < 0.01 and outline_fault(sq) is None
+    res['round once: the square has no corner tighter than OUT_R'] = tight_corners(sq, MM(Gen.OUT_R - Gen.ACC)) == []
+    st = poly([(0, 0), (20, 0), (20, 10), (10, 10), (10, 12.3), (0, 12.3)])
+    sr = lambda x, y, cv: ((Gen.CAP_R_OUT + Gen.SEAT) if (x, y) == (10, 12.3) else Gen.OUT_R) if cv else Gen.IN_R
+    ps_, cr = round_once(st, sr, Gen.OUT_R, MM(Gen.ACC))
+    rr = {(round(x, 3), round(y, 3)): round(r, 4) for x, y, r in cr}
+    res['round once: a 2.3 step keeps IN_R inside, its seated outside corner takes the rest (1.5)'] = (
+        rr.get((10.0, 10.0)) == Gen.IN_R and abs(rr.get((10.0, 12.3), 0) - (2.3 - Gen.IN_R)) < 1e-4 and outline_fault(ps_) is None)
+    sq2, cr2 = round_once(Gen.rect_set(g, [(0, 0, 10, 10)]), lambda x, y, cv: (Gen.CAP_R_OUT + Gen.SEAT), Gen.OUT_R, MM(Gen.ACC))
+    res['round once: a seated corner takes SEAT_R'] = all(abs(r - (Gen.CAP_R_OUT + Gen.SEAT)) < 1e-9 for _, _, r in cr2)
+    # the openings: a 2.3 mm step between two keys' openings keeps CAP_R_IN (1.26) inside and gives its outside corner the
+    # rest (1.04); the board SEAT outside it then follows it, its corners those radii plus and less SEAT (1.5, 0.8)
+    op_rule = lambda x, y, cv: Gen.CAP_R_OUT if cv else Gen.CAP_R_IN
+    _, oc_ = round_once(st, op_rule, Gen.CAP_R_MIN, MM(Gen.ACC), with_kind=True)
+    orr = {(round(x, 3), round(y, 3)): round(r, 4) for x, y, r, _ in oc_}
+    res['openings: a 2.3 step keeps CAP_R_IN inside, its outside corner takes the rest (1.04)'] = (
+        abs(orr.get((10.0, 10.0), 0) - Gen.CAP_R_IN) < 1e-9 and abs(orr.get((10.0, 12.3), 0) - (2.3 - Gen.CAP_R_IN)) < 1e-4
+        and abs(Gen.CAP_R_IN - Gen.SEAT - Gen.IN_R) < 1e-9)
+    # a corner that follows an opening and gave way is found (planted: asked 1.96, rounded 1.5)
+    res['gave way: a following corner rounded as asked passes'] = gave_way([(1.0, 2.0, 1.96)], {(1.0, 2.0): 1.96}) == []
+    res['gave way: one rounded tighter than asked is found (planted)'] = len(gave_way([(1.0, 2.0, 1.5)], {(1.0, 2.0): 1.96})) == 1
+    try: round_once(poly([(0, 0), (10, 0), (10, 10), (5.5, 10), (5.5, 10.5), (0, 10.5)]), plain_rule, Gen.OUT_R, MM(Gen.ACC)); refused = False
     except SystemExit: refused = True
-    res['corners: a step too short for its rounds is refused (planted)'] = refused
-    # every outside arc at least OUT_R: the filleted square passes; a square rounded 0.8 (arcs already, which fillet_corners
-    # passes over) is found at its four corners (planted), and so is a square corner left as it is
-    res['corners: the filleted square has no corner tighter than OUT_R'] = tight_corners(sq, MM(Gen.OUT_R - Gen.ACC)) == []
+    res['round once: a 0.5 mm step with no room for OUT_R is refused (planted)'] = refused
+    # every outside arc at least OUT_R: a square rounded 0.8 is found at its four corners (planted), and so is a square
+    # corner left as it is
     r08 = Gen.rect_set(g, [(0, 0, 10, 10)])
     r08.Deflate(MM(0.8), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(Gen.ACC)); r08.Simplify()
     r08.Inflate(MM(0.8), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(Gen.ACC)); r08.Simplify()
-    t08 = tight_corners(fillet_corners(r08, MM(Gen.OUT_R), MM(0.002)), MM(Gen.OUT_R - Gen.ACC))
+    t08 = tight_corners(r08, MM(Gen.OUT_R - Gen.ACC))
     res['corners: a square rounded 0.8 is found at its four corners (planted)'] = (
-        len({(x > 5, y > 5) for x, y, _ in t08}) == 4 and all(abs(rr - 0.8) < 0.01 for _, _, rr in t08))
+        len({(x > 5, y > 5) for x, y, _ in t08}) == 4 and all(abs(rr_ - 0.8) < 0.01 for _, _, rr_ in t08))
     res['corners: a square corner left square is found (planted)'] = len(tight_corners(Gen.rect_set(g, [(0, 0, 10, 10)]), MM(Gen.OUT_R - Gen.ACC))) == 4
     fold = poly([(0, 0), (10, 0), (10, 10), (5, 10), (5.05, 9.99), (4.9, 10.0), (0, 10)])
     res['folds: a point that turns back is seen and refused (planted)'] = bool(folds(fold)) and outline_fault(fold) is not None
-    res['folds: unfold drops it, the outline clean'] = not folds(unfold(fold)) and outline_fault(unfold(fold)) is None
     def board():
         b = pcbnew.BOARD()
         lib = pcbnew.FootprintLoad(FPLIB, KEPT['switch'].split(':')[-1], True)

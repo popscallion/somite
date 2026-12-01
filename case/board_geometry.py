@@ -29,9 +29,13 @@ for d in b.GetDrawings():                                 # the battery pocket i
 # before the generator saved it, so a case can refuse a board whose edge it can't vouch for
 props = {str(k): str(v) for k, v in b.GetProperties().items()}
 rule = json.loads(props['somite_keycap_openings']) if 'somite_keycap_openings' in props else None
+# the outline before its corners were rounded: the board's straight edges, each corner's point and the radius the
+# generator rounded it with (somite_gen.py, round_once), so a case can draw from the edges themselves; None on a board
+# drawn before the generator saved it
+sharp = json.loads(props['somite_outline_sharp']) if 'somite_outline_sharp' in props else None
 geo = {
     'board': src, 'thickness': round(mm(b.GetDesignSettings().GetBoardThickness()), 3),
-    'outline': outline, 'keys': keys, 'battery': battery,
+    'outline': outline, 'outline_sharp': sharp, 'keys': keys, 'battery': battery,
     'controller': P(fps['U1'].GetPosition()), 'sensor': P(fps['U2'].GetPosition()), 'keycap_openings': rule,
 }
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
