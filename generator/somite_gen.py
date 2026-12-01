@@ -228,8 +228,9 @@ class Gen:
     GAP = 0.35                   # the case's clearance around the board, each side
     ACC = 0.002                  # arc tolerance for the whole outline, well under SEAT's 0.01 mm over the minimum
     JOIN = 0.5                   # how far a rectangle reaches into the one it joins (joins overlap; edges never only touch)
-    FRONT_CUT = 1.0              # the key cells give way to the front edge this far past a front key's centre: more than the
-                                 # corner rounding (0.8), which the cut cells get before the front edge joins
+    FRONT_CUT = 1.5              # the key cells give way to the front edge this far past a front key's centre: more than the
+                                 # outside corner rounding (OUT_R), which the cut cells get before the front edge joins (a
+                                 # round reaching past the front edge's start would leave its arc's end as a dent there)
 
     def rect_set(self, rects):
         ps = pcbnew.SHAPE_POLY_SET()
@@ -346,8 +347,12 @@ class Gen:
         why = self.joins(plain)
         if why: raise SystemExit(f'board outline not one piece by its shapes: {why}')
         r, acc, RND = MM(0.8), MM(self.ACC), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS
+        assert self.FRONT_CUT > self.OUT_R
+        ro = MM(self.OUT_R)
         ps.Inflate(r, RND, acc); ps.Simplify(); ps.Deflate(r, RND, acc); ps.Simplify()   # round the inside corners
-        ps.Deflate(r, RND, acc); ps.Simplify(); ps.Inflate(r, RND, acc); ps.Simplify()   # and the outside ones
+        # and the outside ones, OUT_R: the cells' corners that stay on the edge (the tower's back corners) are arcs already,
+        # which fillet_corners passes over (rounded 0.8 here, they sat inside the pocket's 1.5 mm corners 0.21 from its wall)
+        ps.Deflate(ro, RND, acc); ps.Simplify(); ps.Inflate(ro, RND, acc); ps.Simplify()
         # the edges drawn from the openings (back, tower corner, front) join after the cells' outside corners are rounded:
         # their own outside corners are the openings' (grown 1.96 mm, shrunk 1.15), and where one meets an outer side the
         # corner stays square, so the case's walls part square: at the back the ledge over the board ends square against the
@@ -370,6 +375,8 @@ class Gen:
         # filleted in the outline's own points (a polygon rounding redraws every arc a few nm off and the outline crosses itself)
         ps = fillet_corners(ps, MM(self.OUT_R), MM(self.ACC))
         why = outline_fault(ps)
+        tight = tight_corners(ps, MM(self.OUT_R - self.ACC))
+        if tight and not why: why = f'outside corners tighter than {self.OUT_R} mm at {[(round(x, 2), round(y, 2), round(r, 3)) for x, y, r in tight[:4]]}'
         if why: raise SystemExit(f'board outline rounding failed: {why}')
         s = pcbnew.PCB_SHAPE(self.b); s.SetShape(pcbnew.SHAPE_T_POLY); s.SetPolyShape(ps)
         s.SetLayer(pcbnew.Edge_Cuts); s.SetWidth(MM(0.1)); s.SetFilled(False); self.b.Add(s)
@@ -507,7 +514,7 @@ class Gen:
         fy = t3[3] + self.KEYCAP[1] / 2 + self.CAP_CLEAR + self.SEAT
         # (joined with the edges drawn from the openings, after the key cells give way to the front edge: as a cell it was cut
         # back there too, and left a notch by the front edge's corner)
-        # (from past the tower cell's own rounded corner, 0.8: begun JOIN above its foot, it left the arc's top as a 0.01 mm
+        # (from past the tower cell's own rounded corner, OUT_R: begun JOIN above its foot, it left the arc's top as a 0.01 mm
         # dent in the edge on ergonaut)
         y0 = min(self.tower_front, cy0) - self.JOIN - 1.0
         self.tower_foot = ((t3[2], y0, x1, fy) if self.s > 0 else (-x1, y0, t3[2], fy))
@@ -949,6 +956,42 @@ def fillet_corners(ps, r, acc):
     return res
 
 
+SPAN = 50000            # nm: an outline point's radius is read from the circle through it and the points at least this far
+                        # either side (an arc at the outline's ACC has points 0.11 mm apart at 0.8 mm, 0.14 at 1.15, so this
+                        # reads the arc's own chords; points nearer than this carry the outline's nanometre rounding)
+
+
+def tight_corners(ps, r):
+    """Where the one outline of ps turns outward on an arc tighter than r (nm), or on a corner no arc rounds:
+    [(x, y, radius) in mm]. fillet_corners rounds only the corners one point makes; this reads every point. Where the next
+    point lies further than the span at which a turn of CORNER_TURN reads as r, the radius is read at that span along the
+    edge: a corner turning more than CORNER_TURN is found, a smaller turn is not a corner (fillet_corners' own rule)."""
+    import math
+    P = _points(ps); n = len(P)
+    area2 = sum(P[i][0] * P[(i + 1) % n][1] - P[(i + 1) % n][0] * P[i][1] for i in range(n))
+    sgn = 1.0 if area2 > 0 else -1.0
+    far = 2 * r * math.sin(math.radians(CORNER_TURN) / 2)     # three points this far apart turning CORNER_TURN: radius r
+    def reach(i, d):                                         # the first point at least SPAN from P[i] going d, at most `far`
+        b, prev, k = P[i], P[i], (i + d) % n
+        while k != i:
+            q = P[k]; dq = math.dist(q, b)
+            if dq >= SPAN:
+                if dq <= far: return q
+                dp = math.dist(prev, b); s = (far - dp) / (dq - dp)
+                return (prev[0] + (q[0] - prev[0]) * s, prev[1] + (q[1] - prev[1]) * s)
+            prev, k = q, (k + d) % n
+        return b
+    out = []
+    for i in range(n):
+        a, b, c = reach(i, -1), P[i], reach(i, 1)
+        if a == b or c == b: continue
+        cross = ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) * sgn
+        if cross <= 0: continue                          # straight, or turning inward
+        rad = math.dist(a, b) * math.dist(b, c) * math.dist(a, c) / (2 * cross)
+        if rad < r: out.append((b[0] / 1e6, b[1] / 1e6, rad / 1e6))
+    return out
+
+
 def outline_fault(ps):
     """Why a rounded board outline can't be the board's edge, or None: it crosses itself, or it is not one outline. The
     board is never cut with square corners instead: they would leave the joins the rounding exists to make."""
@@ -1022,6 +1065,16 @@ def selftest():
     try: fillet_corners(step, MM(Gen.OUT_R), MM(0.002)); refused = False
     except SystemExit: refused = True
     res['corners: a step too short for its rounds is refused (planted)'] = refused
+    # every outside arc at least OUT_R: the filleted square passes; a square rounded 0.8 (arcs already, which fillet_corners
+    # passes over) is found at its four corners (planted), and so is a square corner left as it is
+    res['corners: the filleted square has no corner tighter than OUT_R'] = tight_corners(sq, MM(Gen.OUT_R - Gen.ACC)) == []
+    r08 = Gen.rect_set(g, [(0, 0, 10, 10)])
+    r08.Deflate(MM(0.8), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(Gen.ACC)); r08.Simplify()
+    r08.Inflate(MM(0.8), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(Gen.ACC)); r08.Simplify()
+    t08 = tight_corners(fillet_corners(r08, MM(Gen.OUT_R), MM(0.002)), MM(Gen.OUT_R - Gen.ACC))
+    res['corners: a square rounded 0.8 is found at its four corners (planted)'] = (
+        len({(x > 5, y > 5) for x, y, _ in t08}) == 4 and all(abs(rr - 0.8) < 0.01 for _, _, rr in t08))
+    res['corners: a square corner left square is found (planted)'] = len(tight_corners(Gen.rect_set(g, [(0, 0, 10, 10)]), MM(Gen.OUT_R - Gen.ACC))) == 4
     fold = poly([(0, 0), (10, 0), (10, 10), (5, 10), (5.05, 9.99), (4.9, 10.0), (0, 10)])
     res['folds: a point that turns back is seen and refused (planted)'] = bool(folds(fold)) and outline_fault(fold) is not None
     res['folds: unfold drops it, the outline clean'] = not folds(unfold(fold)) and outline_fault(unfold(fold)) is None
