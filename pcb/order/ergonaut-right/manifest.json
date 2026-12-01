@@ -1,13 +1,13 @@
 {
  "what": "The order files for the ergonaut board's right half, as made from the routed board: each file's SHA-1 (12 digits) over its lines less the export's own date stamps. A board change that changes a file is followed by this manifest, made again from that clean commit.",
- "made_at": "a48abd0c9698",
+ "made_at": "4a074036e647",
  "files": {
   "bom.csv": "3fed6c462591",
   "B_Cu.gbl": "70b76a65098d",
   "B_Mask.gbs": "e8f3385a77ff",
   "B_Paste.gbp": "e602e4e341cf",
   "B_Silkscreen.gbo": "417727274fe2",
-  "Edge_Cuts.gm1": "7a630d7f9e14",
+  "Edge_Cuts.gm1": "0a0cec96278d",
   "F_Cu.gtl": "8b02ab2fcf87",
   "F_Mask.gts": "946ba4d94fc9",
   "F_Paste.gtp": "e60e9b46ee85",
