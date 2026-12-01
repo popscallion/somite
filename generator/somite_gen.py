@@ -285,6 +285,22 @@ class Gen:
         inner.BooleanIntersection(self.rect_set(zone)); inner.Simplify()
         return inner, self.rect_set(past)
 
+    def outer_side(self, keys):
+        """The outer column's side on the openings' line less GAP, from the back edge to its front key's centre, where the
+        front edge takes it on: the outer side one line and its back corner square, so both its corners take OUT_R's rounds.
+        (It stepped back to the copper side at the key's centre and was cut at the copper side behind the back key: both
+        steps too short for a round. The board grows by the step's width there, inside the case's outer wall, and the
+        case's pocket meets the opening flush along that side.)"""
+        col = [(x, y) for (c, r, x, y) in keys if c == 0]
+        (xb, yb), yf = min(col, key=lambda q: q[1]), max(y for _, y in col)
+        side = self.KEYCAP[0] / 2 + self.CAP_CLEAR - self.GAP
+        back_y = yb - (self.KEYCAP[1] / 2 + self.CAP_CLEAR + self.SEAT)        # the grown openings' back line
+        arc0 = self.KEYCAP[0] / 2 + self.CAP_CLEAR - self.CAP_R_OUT              # where their outer back corner's arc begins
+        cx0, _, cx1, _ = self.cell(0, xb, yb)
+        if self.s > 0: rect = (xb - side, back_y, max(cx0, xb - arc0) + self.JOIN, yf)
+        else: rect = (min(cx1, xb + arc0) - self.JOIN, back_y, xb + side, yf)
+        return self.rect_set([rect])
+
     def tower_corner(self, keys):
         """The board under the inboard thumb key's opening's outer back corner, from the key cell's outer side to the
         opening's straight outer side plus SEAT, from the tower's front edge to where that straight side begins: the
@@ -301,6 +317,8 @@ class Gen:
     FILLET_MAX = 0.2             # mm2: the most an inside corner's 0.8 mm rounding adds (0.14 at a square corner)
     FILLET_MIN = 0.002           # mm2: less is the rounding's own noise along an arc (up to 0.0002 measured), not an inside
                                  # corner's fillet (a 150-degree corner's adds 0.004; a flatter one's lies under 0.02 mm deep)
+    OUT_R = 1.15                 # mm: the least radius of an outside corner. The case's pocket rounds its corners 1.5 mm and
+                                 # keeps GAP round the board, so a board corner tighter than 1.5 - GAP would meet its wall
 
     def joins(self, plain):
         """Why the board is not one piece by its own shapes, or None: more than one outline, a hole, or the inside rounding
@@ -324,7 +342,7 @@ class Gen:
         # step stood 0.03 mm past the openings' 1.15 mm corners there, the case's pocket past the opening)
         (front, past), ps = self.front_edge(keys), self.rect_set(self.outline)
         ps.BooleanSubtract(past); ps.Simplify()
-        back = self.back_edge(keys); back.BooleanAdd(self.tower_corner(keys)); back.BooleanAdd(front); back.Simplify()
+        back = self.back_edge(keys); back.BooleanAdd(self.tower_corner(keys)); back.BooleanAdd(front); back.BooleanAdd(self.outer_side(keys)); back.BooleanAdd(self.rect_set([self.tower_foot])); back.Simplify()
         plain = pcbnew.SHAPE_POLY_SET(ps); plain.BooleanAdd(back); plain.Simplify()
         why = self.joins(plain)
         if why: raise SystemExit(f'board outline not one piece by its shapes: {why}')
@@ -345,6 +363,13 @@ class Gen:
             if c.Outline(i).Area() / 1e12 > self.FILLET_MIN:
                 f = pcbnew.SHAPE_POLY_SET(); f.AddOutline(c.Outline(i)); ps.BooleanAdd(f)
         ps.Simplify()
+        # (a patch, its cause named: where an inside corner's fillet ends on another arc, at the steps between the columns'
+        # back edges, the union interleaves the two arcs' points and one turns back 0.02-0.09 mm, a fold the case's pocket
+        # magnified into a spike. Its points that turn back are dropped; outline_fault refuses any fold left)
+        ps = unfold(ps)
+        # every outside corner at least OUT_R: the corners the openings' edges make with an outer side (square until now) are
+        # filleted in the outline's own points (a polygon rounding redraws every arc a few nm off and the outline crosses itself)
+        ps = fillet_corners(ps, MM(self.OUT_R), MM(self.ACC))
         why = outline_fault(ps)
         if why: raise SystemExit(f'board outline rounding failed: {why}')
         s = pcbnew.PCB_SHAPE(self.b); s.SetShape(pcbnew.SHAPE_T_POLY); s.SetPolyShape(ps)
@@ -473,8 +498,18 @@ class Gen:
             self.outline.append((a, y0, b, y1) if self.s > 0 else (-b, y0, -a, y1))
         # and over the gap between its front edge and the inboard thumb key's cell, where the stagger leaves one (ergonaut:
         # 0.55 mm, closed only by the rounding); where they overlap already this adds nothing
-        cx0, cy0, cx1, _ = self.cell(5, t3[2], t3[3])
+        cx0, cy0, cx1, cy1 = self.cell(5, t3[2], t3[3])
         self.outline.append((cx0, min(self.tower_front, cy0) - self.JOIN, cx1, max(self.tower_front, cy0) + self.JOIN))
+        # and the tower's inboard edge carried straight down past that cell to the front edge's line (the openings' front less
+        # GAP), from the key's centre, so the board's inboard edge is one line and its front corner square for its round,
+        # its front one line with the front edge's straight run (the tower stood wider than
+        # the cell, and the join stepped 0.6 sideways and 0.3 down: no room for its corners' rounds); the case's inboard
+        # wall is one line there too
+        fy = t3[3] + self.KEYCAP[1] / 2 + self.CAP_CLEAR - self.GAP
+        # (joined with the edges drawn from the openings, after the key cells give way to the front edge: as a cell it was cut
+        # back there too, and left a notch by the front edge's corner)
+        self.tower_foot = ((t3[2], min(self.tower_front, cy0) - self.JOIN, x1, fy) if self.s > 0 else
+                           (-x1, min(self.tower_front, cy0) - self.JOIN, t3[2], fy))
 
     # ---- column links to the controller -----------------------------------------------------------------
     LANE = [6.2, 6.87, 7.54, 8.21]     # bus lanes for C1-C4, mm below each column's bottom-row key
@@ -831,11 +866,94 @@ def lower_cut(u):
     return (T(min(b.GetLeft() for b in low)), T(min(b.GetTop() for b in low)), T(max(b.GetRight() for b in low)), T(max(b.GetBottom() for b in low)))
 
 
+FOLD_TURN = 150.0       # degrees: one point of an outline turning more than this turns back on itself (a fold), never a corner
+                        # of the board, whose sharpest is 90 degrees
+
+
+MIN_SEG = 1000          # nm: points of an outline closer than this are one point (a turn between them is noise, not a corner)
+
+
+def _points(ps):
+    """The one outline's points, each closer than MIN_SEG to the last kept one dropped (unions leave clusters of a few points
+    within a micrometre on an arc)."""
+    import math
+    ch = ps.Outline(0); P = [(ch.CPoint(i).x, ch.CPoint(i).y) for i in range(ch.PointCount())]
+    out = []
+    for p in P:
+        if not out or math.hypot(p[0] - out[-1][0], p[1] - out[-1][1]) >= MIN_SEG: out.append(p)
+    while len(out) > 2 and math.hypot(out[0][0] - out[-1][0], out[0][1] - out[-1][1]) < MIN_SEG: out.pop()
+    return out
+
+
+def _turn(a, b, c):
+    import math
+    u = (b[0] - a[0], b[1] - a[1]); v = (c[0] - b[0], c[1] - b[1])
+    return math.degrees(math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]))
+
+
+def folds(ps):
+    """The points of ps's one outline that turn back on themselves: [(x, y) in mm]."""
+    P = _points(ps); n = len(P)
+    return [(P[i][0] / 1e6, P[i][1] / 1e6) for i in range(n) if abs(_turn(P[i - 1], P[i], P[(i + 1) % n])) > FOLD_TURN]
+
+
+def unfold(ps):
+    """ps's one outline less every point that turns back on itself, dropped one at a time, the sharpest first."""
+    P = _points(ps)
+    while True:
+        n = len(P)
+        t = [abs(_turn(P[i - 1], P[i], P[(i + 1) % n])) for i in range(n)]
+        i = max(range(n), key=lambda k: t[k])
+        if t[i] <= FOLD_TURN: break
+        P.pop(i)
+    ch = pcbnew.SHAPE_LINE_CHAIN()
+    for x, y in P: ch.Append(int(x), int(y))
+    ch.SetClosed(True)
+    res = pcbnew.SHAPE_POLY_SET(); res.AddOutline(ch); res.Simplify()
+    return res
+
+
+CORNER_TURN = 30.0      # degrees: one point of an outline turning more than this is a corner, not a step along an arc (whose
+                        # points turn a few degrees each at the board's radii and accuracy)
+
+
+def fillet_corners(ps, r, acc):
+    """The one outline of ps with each outside corner (a point turning more than CORNER_TURN outward) replaced by an arc of
+    radius r tangent to its two edges, its tangent points on the edges themselves and the arc within acc of a circle. A
+    corner whose edges are too short for the arc is refused, never cut smaller. -> SHAPE_POLY_SET"""
+    import math
+    P = _points(ps); n = len(P)
+    area2 = sum(P[i][0] * P[(i + 1) % n][1] - P[(i + 1) % n][0] * P[i][1] for i in range(n))
+    sgn = 1.0 if area2 > 0 else -1.0                     # outward turns have the outline's own sense
+    out = []
+    for i in range(n):
+        a, b, c = P[i - 1], P[i], P[(i + 1) % n]
+        u = (b[0] - a[0], b[1] - a[1]); v = (c[0] - b[0], c[1] - b[1])
+        lu, lv = math.hypot(*u), math.hypot(*v)
+        turn = math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]) * sgn
+        if turn <= math.radians(CORNER_TURN): out.append(b); continue
+        t = r * math.tan(turn / 2)
+        if t > lu or t > lv: raise SystemExit(f'board outline: a corner at ({b[0] / 1e6:.2f}, {b[1] / 1e6:.2f}) mm has edges too short for its {r / 1e6} mm round')
+        ux, uy, vx, vy = u[0] / lu, u[1] / lu, v[0] / lv, v[1] / lv
+        t1 = (b[0] - ux * t, b[1] - uy * t)
+        nx, ny = -uy * sgn, ux * sgn                     # into the board from the first edge
+        cx, cy = t1[0] + nx * r, t1[1] + ny * r
+        steps = max(2, math.ceil(turn / (2 * math.acos(max(-1.0, 1 - acc / r)))))
+        a0 = math.atan2(t1[1] - cy, t1[0] - cx)
+        out += [(cx + r * math.cos(a0 + sgn * turn * k / steps), cy + r * math.sin(a0 + sgn * turn * k / steps)) for k in range(steps + 1)]
+    new = pcbnew.SHAPE_LINE_CHAIN()
+    for x, y in out: new.Append(int(round(x)), int(round(y)))
+    new.SetClosed(True)
+    res = pcbnew.SHAPE_POLY_SET(); res.AddOutline(new); res.Simplify()
+    return res
+
+
 def outline_fault(ps):
     """Why a rounded board outline can't be the board's edge, or None: it crosses itself, or it is not one outline. The
     board is never cut with square corners instead: they would leave the joins the rounding exists to make."""
     if ps.OutlineCount() != 1: return f'{ps.OutlineCount()} outlines'
     if ps.IsSelfIntersecting(): return 'the outline crosses itself'
+    if folds(ps): return f'the outline turns back on itself at {[(round(x, 2), round(y, 2)) for x, y in folds(ps)[:3]]}'
     return None
 
 
@@ -889,6 +1007,23 @@ def selftest():
     res['outline: two pieces are refused'] = outline_fault(two) is not None
     res['outline: one crossing itself is refused'] = outline_fault(bow) is not None
     res['outline: one plain piece is kept'] = outline_fault(Gen.rect_set(g, [(0, 0, 10, 10)])) is None
+    # the outside corners: a square corner takes an exact OUT_R round (the area a quarter circle's corner leaves), its arc's
+    # ends on its edges; a corner whose edges are too short for it is refused; a fold is dropped, and refused if left
+    import math
+    sq = fillet_corners(Gen.rect_set(g, [(0, 0, 10, 10)]), MM(Gen.OUT_R), MM(0.002))
+    want = 100 - 4 * (1 - math.pi / 4) * Gen.OUT_R ** 2
+    res['corners: a square board takes OUT_R at each corner'] = abs(sq.Outline(0).Area() / 1e12 - want) < 0.01 and outline_fault(sq) is None
+    def poly(pts):
+        p = pcbnew.SHAPE_POLY_SET(); p.NewOutline()
+        for x, y in pts: p.Append(MM(x), MM(y))
+        return p
+    step = poly([(0, 0), (10, 0), (10, 10), (5.5, 10), (5.5, 10.5), (0, 10.5)])     # a 0.5 mm step: too short for its rounds
+    try: fillet_corners(step, MM(Gen.OUT_R), MM(0.002)); refused = False
+    except SystemExit: refused = True
+    res['corners: a step too short for its rounds is refused (planted)'] = refused
+    fold = poly([(0, 0), (10, 0), (10, 10), (5, 10), (5.05, 9.99), (4.9, 10.0), (0, 10)])
+    res['folds: a point that turns back is seen and refused (planted)'] = bool(folds(fold)) and outline_fault(fold) is not None
+    res['folds: unfold drops it, the outline clean'] = not folds(unfold(fold)) and outline_fault(unfold(fold)) is None
     def board():
         b = pcbnew.BOARD()
         lib = pcbnew.FootprintLoad(FPLIB, KEPT['switch'].split(':')[-1], True)
