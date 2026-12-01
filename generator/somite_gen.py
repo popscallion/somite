@@ -256,49 +256,49 @@ class Gen:
         grown = self.openings(keys)
         grown.Inflate(MM(self.SEAT), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(self.ACC)); grown.Simplify()
         zone = []
+        side = self.KEYCAP[0] / 2 + self.CAP_CLEAR + self.SEAT        # the outer column's seated side (its corner the openings')
         for (c, r, x, y) in keys:
             if r == 0 and c < 5:
                 x0, _, x1, _ = self.cell(c, x, y)
+                if c == 0: x0, x1 = (x - side - 0.1, x1) if self.s > 0 else (x0, x + side + 0.1)
                 zone.append((x0, y - 100.0, x1, y))
         grown.BooleanIntersection(self.rect_set(zone)); grown.Simplify()
         return grown
 
     def front_edge(self, keys):
-        """The board in front of each column's front key: the openings shrunk by GAP, within the column's strip in front of
-        that key's centre (sides as its key cells, the outer columns' as the openings less GAP); and the strips from FRONT_CUT
+        """The board in front of each column's front key: the openings grown by SEAT, as at the back and the sides (the board
+        seated all round), within the column's strip in front of that key's centre (sides as its key cells, the outer
+        columns' as the openings plus SEAT); and the strips from FRONT_CUT
         past those centres, where the key cells give way to it."""
         inner = self.openings(keys)
-        inner.Deflate(MM(self.GAP), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(self.ACC)); inner.Simplify()
+        inner.Inflate(MM(self.SEAT), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(self.ACC)); inner.Simplify()
         front = {}
         for (c, r, x, y) in keys:
             if c not in front or y > front[c][1]: front[c] = (x, y)
         zone, past = [], []
         lft, rgt = (0 if self.s > 0 else 5), (5 if self.s > 0 else 0)
-        side = self.KEYCAP[0] / 2 + self.CAP_CLEAR - self.GAP       # the openings' outer side, less GAP
+        side = self.KEYCAP[0] / 2 + self.CAP_CLEAR + self.SEAT      # the openings' outer side, plus SEAT
         for c, (x, y) in front.items():
             x0, _, x1, _ = self.cell(c, x, y)
-            # at an outer column the board follows the opening round its front corner and down its side to the key's centre,
-            # then steps square back to the copper side: kept at the copper side, the case's pocket left the opening's front
-            # tangentially at the corner, a junction the top's chamfer folded on
+            # at an outer column the board follows the opening, SEAT outside it, round its front corner and up its side to the
+            # key's centre, where outer_side takes it on
             z0, z1 = (x - side if c == lft else x0), (x + side if c == rgt else x1)
             zone.append((z0, y, z1, y + 100.0)); past.append((z0, y + self.FRONT_CUT, z1, y + 100.0))
         inner.BooleanIntersection(self.rect_set(zone)); inner.Simplify()
         return inner, self.rect_set(past)
 
     def outer_side(self, keys):
-        """The outer column's side on the openings' line less GAP, from the back edge to its front key's centre, where the
-        front edge takes it on: the outer side one line and its back corner square, so both its corners take OUT_R's rounds.
-        (It stepped back to the copper side at the key's centre and was cut at the copper side behind the back key: both
-        steps too short for a round. The board grows by the step's width there, inside the case's outer wall, and the
-        case's pocket meets the opening flush along that side.)"""
+        """The outer column's side SEAT outside the openings, between its back key's centre and its front key's, where the back
+        and front edges (the openings grown by SEAT) take it on round their own corners: the board seated all round, so the
+        ledge the case keeps over its edge is the same width everywhere and every corner's two arcs share a centre. (It had
+        stepped back to the copper side at the front key's centre, then sat flush with the opening: either way the ledge
+        thinned to nothing somewhere along it.)"""
         col = [(x, y) for (c, r, x, y) in keys if c == 0]
         (xb, yb), yf = min(col, key=lambda q: q[1]), max(y for _, y in col)
-        side = self.KEYCAP[0] / 2 + self.CAP_CLEAR - self.GAP
-        back_y = yb - (self.KEYCAP[1] / 2 + self.CAP_CLEAR + self.SEAT)        # the grown openings' back line
-        arc0 = self.KEYCAP[0] / 2 + self.CAP_CLEAR - self.CAP_R_OUT              # where their outer back corner's arc begins
+        side = self.KEYCAP[0] / 2 + self.CAP_CLEAR + self.SEAT
         cx0, _, cx1, _ = self.cell(0, xb, yb)
-        if self.s > 0: rect = (xb - side, back_y, max(cx0, xb - arc0) + self.JOIN, yf)
-        else: rect = (min(cx1, xb + arc0) - self.JOIN, back_y, xb + side, yf)
+        if self.s > 0: rect = (xb - side, yb, cx0 + self.JOIN, yf)
+        else: rect = (cx1 - self.JOIN, yb, xb + side, yf)
         return self.rect_set([rect])
 
     def tower_corner(self, keys):
@@ -338,8 +338,7 @@ class Gen:
                                                      'r_out': self.CAP_R_OUT, 'r_in': self.CAP_R_IN, 'seat': self.SEAT,
                                                      'gap': self.GAP})
         self.b.SetProperties(props)
-        # in front of the front keys the key cells give way to the openings shrunk by GAP (the cells' square corners at a
-        # step stood 0.03 mm past the openings' 1.15 mm corners there, the case's pocket past the opening)
+        # in front of the front keys the key cells give way to the openings grown by SEAT
         (front, past), ps = self.front_edge(keys), self.rect_set(self.outline)
         ps.BooleanSubtract(past); ps.Simplify()
         back = self.back_edge(keys); back.BooleanAdd(self.tower_corner(keys)); back.BooleanAdd(front); back.BooleanAdd(self.outer_side(keys)); back.BooleanAdd(self.rect_set([self.tower_foot])); back.Simplify()
@@ -500,12 +499,12 @@ class Gen:
         # 0.55 mm, closed only by the rounding); where they overlap already this adds nothing
         cx0, cy0, cx1, cy1 = self.cell(5, t3[2], t3[3])
         self.outline.append((cx0, min(self.tower_front, cy0) - self.JOIN, cx1, max(self.tower_front, cy0) + self.JOIN))
-        # and the tower's inboard edge carried straight down past that cell to the front edge's line (the openings' front less
-        # GAP), from the key's centre, so the board's inboard edge is one line and its front corner square for its round,
+        # and the tower's inboard edge carried straight down past that cell to the front edge's line (the openings' front plus
+        # SEAT), from the key's centre, so the board's inboard edge is one line and its front corner square for its round,
         # its front one line with the front edge's straight run (the tower stood wider than
         # the cell, and the join stepped 0.6 sideways and 0.3 down: no room for its corners' rounds); the case's inboard
         # wall is one line there too
-        fy = t3[3] + self.KEYCAP[1] / 2 + self.CAP_CLEAR - self.GAP
+        fy = t3[3] + self.KEYCAP[1] / 2 + self.CAP_CLEAR + self.SEAT
         # (joined with the edges drawn from the openings, after the key cells give way to the front edge: as a cell it was cut
         # back there too, and left a notch by the front edge's corner)
         # (from past the tower cell's own rounded corner, 0.8: begun JOIN above its foot, it left the arc's top as a 0.01 mm

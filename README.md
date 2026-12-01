@@ -88,8 +88,9 @@ The same preset always gives the same board, byte for byte, routed or not: every
 what it is (a part's reference, a pad's place in its part, a track's place on the board), so each run writes the board
 in the same order and the router routes it the same way, and the design check names each part by its own reference.
 The generator refuses an outline its rounding can't make one clean piece rather than falling back to square corners.
-No outside corner of the board is tighter than 1.15 mm, so it sits evenly inside the case's pocket, whose corners are
-1.5 mm.
+The board's edge is the keycap openings grown 0.46 mm all round (beside the controller tower, the tower's own sides),
+so the ledge the case keeps over the board's edge is the same width everywhere, and no outside corner of the board is
+tighter than 1.15 mm, so it sits evenly inside the case's pocket, whose corners are 1.5 mm.
 
 The controller's chip antenna sits in the module's end away from its USB-C port, a little off centre toward D0-D6. The
 generator keeps the module's last 4.5 mm, between its two rows of edge pads, free of copper: a rule area on both
