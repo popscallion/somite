@@ -1,5 +1,5 @@
-"""Export what the case is built around from a generated board: outline, keys, controller, battery, sleep sensor,
-and the keycap-opening rule its back edge was drawn from. (There is no reset button: reset and the bootloader come from
+"""Export what the case is built around from a generated board: outline, keys, controller, battery, sleep sensor, every
+part on either side (its courtyard and pads), and the keycap-opening rule its back edge was drawn from. (There is no reset button: reset and the bootloader come from
 the keymap, and the controller's reset pad is reached from below with the cover off.)
 
 Run with KiCad's own Python:
@@ -33,10 +33,28 @@ rule = json.loads(props['somite_keycap_openings']) if 'somite_keycap_openings' i
 # generator rounded it with (somite_gen.py, round_once), so a case can draw from the edges themselves; None on a board
 # drawn before the generator saved it
 sharp = json.loads(props['somite_outline_sharp']) if 'somite_outline_sharp' in props else None
+
+
+def part(f):
+    """One footprint as the case models it: its reference, footprint name, side, place and turn, courtyard rings (the
+    part's body and the room to place and solder it, IPC-7351; none when the footprint draws none) and each pad's or
+    hole's box."""
+    top = f.GetLayer() == pcbnew.F_Cu
+    f.BuildCourtyardCaches()
+    cy = f.GetCourtyard(pcbnew.F_CrtYd if top else pcbnew.B_CrtYd)
+    rings = [[P(cy.Outline(i).CPoint(j)) for j in range(cy.Outline(i).PointCount())] for i in range(cy.OutlineCount())]
+    box = lambda bb: [round(mm(bb.GetLeft()), 4), round(mm(bb.GetTop()), 4), round(mm(bb.GetRight()), 4), round(mm(bb.GetBottom()), 4)]
+    return {'ref': f.GetReference(), 'footprint': str(f.GetFPID().GetLibItemName()), 'side': 'top' if top else 'bottom',
+            'at': P(f.GetPosition()), 'deg': round(f.GetOrientationDegrees(), 4), 'courtyard': rings, 'pads': [box(p.GetBoundingBox()) for p in f.Pads()]}
+
+
 geo = {
     'board': src, 'thickness': round(mm(b.GetDesignSettings().GetBoardThickness()), 3),
     'outline': outline, 'outline_sharp': sharp, 'keys': keys, 'battery': battery,
     'controller': P(fps['U1'].GetPosition()), 'sensor': P(fps['U2'].GetPosition()), 'keycap_openings': rule,
+    # every footprint on either side, so a case can model each part it is built around and refuse a board carrying one
+    # it has no size for
+    'parts': [part(f) for r, f in sorted(fps.items())],
 }
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 git = lambda *a: subprocess.run(['git', '-C', root, *a], capture_output=True, text=True).stdout.strip()
