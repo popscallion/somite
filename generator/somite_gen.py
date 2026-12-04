@@ -36,6 +36,7 @@ class Gen:
     def __init__(self, preset, out, half='left'):
         self.s = 1 if half == 'left' else -1     # direction from the outer (pinky) edge toward the controller, in x
         cfg = json.load(open(os.path.join(HERE, 'presets.json')))
+        if preset not in cfg['presets']: raise SystemExit(f'no preset {preset!r} in presets.json (it has {", ".join(cfg["presets"])})')
         p = cfg['presets'][preset]
         self.px, self.py = cfg['pitch_x'], cfg['pitch_y']
         self.stag, self.indrop = p['stagger'], p['inboard_thumb_drop']
@@ -72,16 +73,13 @@ class Gen:
         fp.SetReference(ref); fp.SetPosition(V(x, y)); fp.SetOrientationDegrees(rot)
         self.b.Add(fp); return fp
 
-    pending = None      # while a set of links is drawn by rule, its items wait here until every rule of the set has held
     def track(self, pts, net, layer=pcbnew.F_Cu):
-        if self.pending is not None: self.pending.append(('track', pts, net, layer)); return
         for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
             if abs(x1 - x0) < 1e-6 and abs(y1 - y0) < 1e-6: continue
             t = pcbnew.PCB_TRACK(self.b); t.SetStart(V(x0, y0)); t.SetEnd(V(x1, y1))
             t.SetWidth(MM(W)); t.SetLayer(layer); t.SetNet(self.net(net)); self.b.Add(t)
 
     def via(self, x, y, net):
-        if self.pending is not None: self.pending.append(('via', x, y, net)); return
         v = pcbnew.PCB_VIA(self.b); v.SetPosition(V(x, y)); v.SetWidth(MM(0.6)); v.SetDrill(MM(0.3))
         v.SetNet(self.net(net)); self.b.Add(v)
 
@@ -102,7 +100,7 @@ class Gen:
         """No copper under the controller's antenna: a rule area over the module's last ANTENNA_END, from the inner ends of
         the D0-D6 pads to those of the pads opposite, on both copper layers, forbidding tracks, vias and copper fills. The
         end pads 7 and 8 sit inside that length (Seeed's land pattern), so the tracks that reach them run along their rows,
-        outside the area. KiCad's design check enforces it and the router routes round it. -> its box (x0, y0, x1, y1)"""
+        outside the area. KiCad's design check enforces it. -> its box (x0, y0, x1, y1)"""
         T = pcbnew.ToMM
         edge = [p for p in u.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and p.GetNumber() in [str(i) for i in range(1, 15)]]
         x0 = max(T(p.GetBoundingBox().GetRight()) for p in edge if int(p.GetNumber()) <= 7)
@@ -481,8 +479,8 @@ class Gen:
         self.track([P(pad(rp, '2')), P(pad(h, '2'))], 'HALL')
         self.track([P(pad(rp, '1')), P(pad(c, '1'))], '3V3')
         # the capacitor's loop, short and fixed: the sensor's supply pad down the gap between the two parts to the
-        # capacitor's 3V3 pad, and its ground pad over the top of the sensor to the capacitor's other pad (left to the
-        # autorouter, the supply link can leave between the capacitor's pads, necked below the 0.15 mm minimum width)
+        # capacitor's 3V3 pad, and its ground pad over the top of the sensor to the capacitor's other pad (a supply link led
+        # out between the capacitor's pads would neck below the 0.15 mm minimum width)
         (s1x, s1y), (c1x, c1y) = P(pad(h, '1')), P(pad(c, '1'))
         self.track([(s1x, s1y), (hx - 1.9, s1y), (hx - 2.1, s1y + 0.2), (hx - 2.1, c1y), (c1x, c1y)], '3V3')
         (s3x, s3y), (c2x, c2y) = P(pad(h, '3')), P(pad(c, '2'))
@@ -517,8 +515,9 @@ class Gen:
         for (a, y0, b, y1) in ((4 * self.px + self.px / 2 - self.JOIN, top, x1, self.tower_front),
                                (4 * self.px - 10.5, top, x0, max(self.stag[3], self.stag[4]) - 8.96 + 1.0)):
             self.outline.append((a, y0, b, y1) if self.s > 0 else (-b, y0, -a, y1))
-        # and over the gap between its front edge and the inboard thumb key's cell, where the stagger leaves one (ergonaut:
-        # 0.55 mm, closed only by the rounding); where they overlap already this adds nothing
+        # and over the gap between its front edge and the inboard thumb key's cell, where a stagger leaves one (a steeper one
+        # than mikecinq's had left 0.55 mm, closed only by the rounding); where they overlap already, as on mikecinq, this
+        # adds nothing
         cx0, cy0, cx1, cy1 = self.cell(5, t3[2], t3[3])
         self.outline.append((cx0, min(self.tower_front, cy0) - self.JOIN, cx1, max(self.tower_front, cy0) + self.JOIN))
         # and the tower's inboard edge carried straight down past that cell to the front edge's line (the openings' front plus
@@ -530,7 +529,7 @@ class Gen:
         # (joined with the edges drawn from the openings, after the key cells give way to the front edge: as a cell it was cut
         # back there too, and left a notch by the front edge's corner)
         # (from past the tower cell's own rounded corner, OUT_R: begun JOIN above its foot, it left the arc's top as a 0.01 mm
-        # dent in the edge on ergonaut)
+        # dent in the edge on a steeper stagger)
         y0 = min(self.tower_front, cy0) - self.JOIN - 1.0
         self.tower_foot = ((t3[2], y0, x1, fy) if self.s > 0 else (-x1, y0, t3[2], fy))
 
@@ -843,23 +842,15 @@ class Gen:
         self.track([(xv, yv), (fv, yv), (fv, p13[1])], 'GND')
 
     def wire_rest(self, rules):
-        """Draw a half's remaining links by its rules, whole or not at all: each rule checks that the layout it is drawn
-        for holds (the stagger moves the inner column against the controller), and when one does not, nothing of the set is
-        drawn and the links are left to the router (generator/route.py), as on the ortholinear and Ergonaut-like presets. -> None,
-        or why not."""
-        self.pending = []
+        """Draw a half's remaining links by its rules. Each rule checks that the layout it is drawn for holds (the stagger
+        moves the inner column against the controller); when one does not, the layout is refused, with the rule's reason
+        and the links left open. Nothing draws a link the rules don't: a board is drawn whole by rule or not written."""
         try:
             rules()
         except (AssertionError, StopIteration) as e:
-            self.pending = None
             why = str(e) or 'a gap between the inner column\'s tabs the rule needs is not there'
-            print(f'links left to the router: {why}')
-            return why
-        items, self.pending = self.pending, None
-        for it in items:
-            if it[0] == 'track': self.track(*it[1:])
-            else: self.via(*it[1:])
-        return None
+            raise SystemExit(f'layout refused: its rules cannot draw the last links ({why}); links left open: '
+                             + '; '.join(open_links(self.b)))
 
     def run(self, out):
         keys = self.key_positions()
@@ -867,10 +858,12 @@ class Gen:
         self.wire_columns(keys); self.wire_rows(keys)
         self.add_tower(keys)
         self.wire_column_bus()
-        self.left_open = self.wire_rest(self.wire_left_rest if self.s > 0 else self.wire_right_rest)
+        self.wire_rest(self.wire_left_rest if self.s > 0 else self.wire_right_rest)
         self.add_outline(keys)
         hits = keepout_hits(self.b)
         if hits: raise SystemExit(f'tracks drawn by rule inside a keep-out area: {hits}')
+        left = open_links(self.b)
+        if left: raise SystemExit(f'links the rules left open: {"; ".join(left)}')
         fixed_ids(self.b)
         pcbnew.SaveBoard(out, self.b)
         print(f'tower rises {self.tower_bump:.1f} mm above the keys; battery pocket {self.battery}')
@@ -1034,6 +1027,31 @@ def outline_fault(ps):
     return None
 
 
+def open_links(b):
+    """The links a board leaves open, by KiCad's connectivity: each net whose pads are not all joined in copper, with the
+    pieces its pads fall into, and a count of any further open links KiCad finds that no pad shows.
+    -> ['NET (REF pad N, ... | REF pad N, ...)', ...]"""
+    b.BuildConnectivity()
+    c = b.GetConnectivity()
+    key = lambda p: (p.GetParentFootprint().GetReference(), p.GetNumber(), p.GetPosition().x, p.GetPosition().y)
+    by = {}
+    for f in b.GetFootprints():
+        for p in f.Pads():
+            if p.GetNetCode() > 0: by.setdefault(p.GetNetname(), []).append(p)
+    out = []
+    for net, ps in sorted(by.items()):
+        pieces, seen = [], set()
+        for p in ps:
+            if key(p) in seen: continue
+            got = {key(x) for x in c.GetConnectedItems(p, 0) if x.GetClass() == 'PAD'} | {key(p)}
+            seen |= got
+            pieces.append(', '.join(sorted({f'{k[0]} pad {k[1]}' for k in got})))
+        if len(pieces) > 1: out.append(f'{net} ({" | ".join(sorted(pieces))})')
+    n = c.GetUnconnectedCount(True)
+    if n and not out: out.append(f'{n} open by KiCad\'s count, at no pad')
+    return out
+
+
 def keepout_hits(b):
     """Every track and via that reaches into a rule area forbidding it on its layer: [(class, net, layer, area name)]."""
     hits = []
@@ -1056,7 +1074,7 @@ def fixed_ids(b):
     footprint's reference; a pad's, drawing's or field's place in its footprint; a track's, via's, drawing's or zone's place
     on the board). KiCad names an item in its design check by its identifier, and copies of one footprint had shared the
     library's; and it writes a board's items in the order of their identifiers, so random ones wrote the same board in a
-    different order each run, and the router, reading it in that order, routed it differently."""
+    different order each run."""
     k = lambda s: pcbnew.KIID(str(uuid.uuid5(IDS, s)))
     for f in b.GetFootprints():
         r = f.GetReference(); f.SetUuidDirect(k(r))
@@ -1072,7 +1090,8 @@ def selftest():
     """Each check shown a planted fault. The outline's join check: two cells with the old 1.1 mm channel between them fail,
     overlapping they pass. The rounded outline: two pieces, or one crossing itself, are refused, one plain piece is not.
     The identifiers: two copies of one footprint share the library's until fixed_ids gives each its own, the same on a
-    second run. Run: "$KICAD_PY" generator/somite_gen.py --selftest"""
+    second run. The links: one left open is named, and a layout whose rules refuse is refused.
+    Run: "$KICAD_PY" generator/somite_gen.py --selftest"""
     res = {}
     g = Gen.__new__(Gen)
     gap = Gen.joins(g, Gen.rect_set(g, [(0, 0, 10, 20), (11.1, 0, 20, 20), (0, 20, 20, 30)]))
@@ -1159,16 +1178,31 @@ def selftest():
     r.SetPosition(V(-1.5, g3.below(s, r))); r.BuildCourtyardCaches()
     gap = pcbnew.ToMM(r.GetCourtyard(pcbnew.F_CrtYd).BBox().GetTop() - s.GetCourtyard(pcbnew.F_CrtYd).BBox().GetBottom())
     res['below: the courtyards CY_GAP apart'] = abs(gap - Gen.CY_GAP) < 1e-6
-    # links drawn by rule, whole or not at all: a set whose second rule refuses leaves nothing on the board (planted); one
-    # whose rules all hold is drawn
-    g4 = Gen.__new__(Gen); g4.b = pcbnew.BOARD(); g4.nets = {}
+    # links drawn by rule or the layout refused: two resistors whose pads 1 share a net; a link drawn whole leaves nothing
+    # open, one stopped short leaves the net in two pieces, named (planted); a rule that refuses refuses the layout, with
+    # its reason and the links left open (planted)
+    def pair():
+        g4 = Gen.__new__(Gen); g4.b = pcbnew.BOARD(); g4.nets = {}
+        for ref, x in (('RA', 0), ('RB', 5)):
+            f = pcbnew.FootprintLoad(os.path.join(KLIB, 'Resistor_SMD.pretty'), 'R_0603_1608Metric'); f.SetReference(ref)
+            f.SetPosition(V(x, 0)); g4.b.Add(f)
+            next(p for p in f.Pads() if p.GetNumber() == '1').SetNet(g4.net('X'))
+        ends = [pcbnew.ToMM(next(p for p in f.Pads() if p.GetNumber() == '1').GetPosition().x) for f in g4.b.GetFootprints()]
+        return g4, sorted(ends)
+    g4, (xa, xb) = pair()
+    g4.wire_rest(lambda: g4.track([(xa, 0), (xb, 0)], 'X'))
+    res['open links: a link drawn whole leaves none'] = open_links(g4.b) == []
+    g4, (xa, xb) = pair()
+    g4.track([(xa, 0), (xa + 1, 0)], 'X')
+    res['open links: a link stopped short is named, with its two pieces (planted)'] = open_links(g4.b) == ['X (RA pad 1 | RB pad 1)']
+    g4, (xa, xb) = pair()
     def refused():
-        g4.track([(0, 0), (5, 0)], 'X'); g4.via(5, 0, 'X')
+        g4.track([(xa, 0), (xa + 1, 0)], 'X')
         assert False, 'planted'
-    why = g4.wire_rest(refused)
-    res['links by rule: a refused set draws nothing (planted)'] = why == 'planted' and len(list(g4.b.GetTracks())) == 0
-    g4.wire_rest(lambda: (g4.track([(0, 0), (5, 0)], 'X'), g4.via(5, 0, 'X')))
-    res['links by rule: a set whose rules hold is drawn'] = len(list(g4.b.GetTracks())) == 2
+    try: g4.wire_rest(refused); msg = None
+    except SystemExit as e: msg = str(e)
+    res['links by rule: a rule that refuses refuses the layout, naming why and the links left open (planted)'] = (
+        msg is not None and '(planted)' in msg and msg.endswith('X (RA pad 1 | RB pad 1)'))
     for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
     sys.exit(0 if all(res.values()) else 1)
 

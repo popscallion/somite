@@ -3,8 +3,6 @@
   "pitch_x": 18.0,
   "pitch_y": 17.0,
   "presets": {
-    "mikecinq":   {"stagger": [7.0, 2.3, 0.0, 2.3, 4.8], "inboard_thumb_drop": 2.5},
-    "ortho":      {"stagger": [0.0, 0.0, 0.0, 0.0, 0.0], "inboard_thumb_drop": 0.0},
-    "ergonaut":   {"stagger": [18.0, 6.0, 0.0, 6.5, 9.0], "inboard_thumb_drop": 2.5}
+    "mikecinq":   {"stagger": [7.0, 2.3, 0.0, 2.3, 4.8], "inboard_thumb_drop": 2.5}
   }
 }

@@ -13,8 +13,7 @@ A thin wireless 36-key split keyboard with ultra-low-profile switches. Its desig
 - 36 keys: 3×5 plus three thumb keys a side, under the index and inner columns and one column further in, with no
   splay. Keys sit 18 mm apart across and 17 mm apart down (Choc spacing).
 - Switches: Kailh PG1316S or Cherry MX ULP; one footprint takes either.
-- Column stagger set by a preset: mikecinq's stagger by default, plus ortholinear and a steeper Ergonaut-like one.
-  The board's placement and wiring follow the preset.
+- Column stagger: mikecinq's. The board's placement and wiring are drawn for it by rule.
 - The controller (Seeed XIAO nRF52840) and the battery sit in a tower beside the thumb keys, USB-C at the back.
 - No power switch: a magnetic (Hall-effect) sensor puts each half to sleep when the halves are stacked together and
   wakes it when they are pulled apart (ZMK soft-off).
@@ -43,30 +42,27 @@ in shape. [`NOTICE.md`](./NOTICE.md) carries its notice.
 
 ## The board generator
 
-The board is not drawn by hand. [`generator/`](./generator/) rebuilds a half from a stagger preset
-([`generator/presets.json`](./generator/presets.json)) using KiCad's own Python:
+The board is not drawn by hand. [`generator/`](./generator/) rebuilds a half from its column stagger
+([`generator/presets.json`](./generator/presets.json): mikecinq's) using KiCad's own Python:
 
 ```sh
 KICAD_PY=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3
 "$KICAD_PY" generator/somite_gen.py mikecinq somite-left.kicad_pcb
-"$KICAD_PY" generator/route.py somite-left.kicad_pcb somite-left-routed.kicad_pcb
-"$KICAD_PY" generator/check_wiring.py somite-left-routed.kicad_pcb
-kicad-cli pcb drc somite-left-routed.kicad_pcb
+"$KICAD_PY" generator/check_wiring.py somite-left.kicad_pcb
+kicad-cli pcb drc somite-left.kicad_pcb
 
 # the right half: the same steps with "right" after the board name
 "$KICAD_PY" generator/somite_gen.py mikecinq somite-right.kicad_pcb right
-"$KICAD_PY" generator/route.py somite-right.kicad_pcb somite-right-routed.kicad_pcb
-"$KICAD_PY" generator/check_wiring.py somite-right-routed.kicad_pcb right
+"$KICAD_PY" generator/check_wiring.py somite-right.kicad_pcb right
 ```
 
 `somite_gen.py` places every part and draws the key, column, row and controller wiring by rule. It takes the switch,
 controller and battery-pad footprints from [`generator/footprints/`](./generator/footprints/), the rest
 from KiCad's own libraries, and copies the board's design settings from
-[`generator/board-settings.kicad_pcb`](./generator/board-settings.kicad_pcb). On mikecinq, the default preset, it draws
-every link, and `route.py` writes the board unchanged. On the other two presets (ortholinear and Ergonaut-like) some of
-its rules for the controller's last links don't fit the layout; it then draws none of that half's last links and
-`route.py` routes them with the Java build of [Freerouting](https://github.com/freerouting/freerouting) 2.5.0, which
-needs a Java runtime. Everything needs KiCad 10.
+[`generator/board-settings.kicad_pcb`](./generator/board-settings.kicad_pcb). It draws every link: each of its rules for
+the controller's links checks that the layout it is drawn for holds, and the generator refuses a layout one of them
+doesn't fit, or any board with a link left open, naming the links, rather than leaving them to an autorouter. Everything
+needs KiCad 10.
 
 On the left half three ways lead past the controller, and each link takes one. The channel between the inner column
 and the controller carries the column bus and the rows; R1 comes down it from the inner column's top key and crosses
@@ -84,9 +80,9 @@ half's overlay. KiCad's
 design check measures the board against [`generator/jlc-2layer.kicad_dru`](./generator/jlc-2layer.kicad_dru),
 manufacturing rules from JLCPCB's published 2-layer limits, which the generator writes beside every board.
 
-The same preset always gives the same board, byte for byte, routed or not: every item gets an identifier derived from
-what it is (a part's reference, a pad's place in its part, a track's place on the board), so each run writes the board
-in the same order and the router routes it the same way, and the design check names each part by its own reference.
+The generator gives the same board on every run, byte for byte: every item gets an identifier derived from what it is
+(a part's reference, a pad's place in its part, a track's place on the board), so each run writes the board in the same
+order, and the design check names each part by its own reference.
 The generator refuses an outline its rounding can't make one clean piece rather than falling back to square corners.
 The board's edge is the keycap openings grown 0.46 mm all round (beside the controller tower, the tower's own sides),
 so the ledge the case keeps over the board's edge is the same width everywhere, and no outside corner of the board is
@@ -107,11 +103,11 @@ for the bootloader.
 Each script checks its own checks against faults planted on purpose:
 
 ```sh
-"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins, rounding, outside corners and folds, the identifiers, the keep-out, placing beside, links drawn whole or not at all
+"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins, rounding, outside corners and folds, the identifiers, the keep-out, placing beside, a link left open named and a layout the rules don't fit refused
 "$KICAD_PY" generator/check_wiring.py --selftest    # a diode turned round, two rows swapped and the tweezers pad moved off are found
 ```
 
-Each board half's order files (the Gerbers, drill file, placement and BOM made from its routed board) are frozen by
+Each board half's order files (the Gerbers, drill file, placement and BOM made from its generated board) are frozen by
 hash in `pcb/order/<board>-<half>/manifest.json`, so a change to what would be manufactured shows as a change there.
 
 [`case/board_geometry.py`](./case/board_geometry.py) exports what the case is built around from a generated board, and
