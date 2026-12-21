@@ -23,21 +23,32 @@ A thin wireless 36-key split keyboard with ultra-low-profile switches. Its desig
 
 ## Origins
 
-Somite started from a copy of Delta Omega's repository, and its history begins with Delta Omega's. Delta Omega's own
-files that Somite no longer uses (its PCB and Gerber files, case, build guides and photos) have since been removed;
-the history keeps them, and [Delta Omega's repository](https://github.com/unspecworks/delta-omega) has them too.
+Somite is derived from [Delta Omega](https://github.com/unspecworks/delta-omega) by unspecworks and shares its
+license, CERN-OHL-W-2.0. This repository began as a copy of Delta Omega's, and its history starts with theirs.
 
-These parts of Somite still come from Delta Omega:
+**From Delta Omega**, taken from its left board (rev 4, hand-solder):
 
-- The footprints for the switch, the controller and the battery pads, kept in
-  [`generator/footprints/`](./generator/footprints/). The generator changes some of them as it places them: it removes
-  the switch's diode pads, since each diode is a separate part, enlarges the switch's two contact pads so they are
-  easier to solder, and spreads the battery pads apart so the battery's bare leads cannot touch.
+- Three footprints: the key switch, the Seeed XIAO nRF52840 controller and the battery pads. When the generator places
+  them, it removes the switch's diode pads, enlarges the switch's two contact pads and spreads the battery pads apart.
 - The board's design settings: two copper layers, the stackup and the solder-mask expansion.
-- The wiring drawn for each key, and the left half's column pins on the controller.
+- The wiring inside each key: the tracks and via from the switch to its diode, its row and its column, and the column
+  link from one key to the next.
+- Which controller pins the left half's columns use.
 
-One of those footprints is linked to an MIT-licensed project: the switch's partly matches one in pashutk/Cherry_MX_ULP
-in shape. [`NOTICE.md`](./NOTICE.md) carries its notice.
+**Somite's own:**
+
+- The 36-key layout: 3×5 keys plus three thumb keys a side, set by a column-stagger rule.
+- The board generator. It places every part and draws every link by rule, and draws the board's outline from the
+  keycap openings.
+- The right half, with its own pin assignment.
+- A separate SOD-123 diode for each key, the magnetic sleep sensor, and the copper keep-out at the controller's
+  antenna.
+- The ZMK key matrix and both halves' pin files, apart from the left half's column pins.
+- The wiring check against that matrix, and the manufacturing-rules file.
+- The case.
+
+The switch footprint matches one in pashutk/Cherry_MX_ULP (MIT) in shape. [`NOTICE.md`](./NOTICE.md) carries its
+notice.
 
 
 ## The board generator
@@ -140,5 +151,5 @@ own risk**, and note that no warranties or guarantees are provided.
 ## License
 
 Somite is derived from Delta Omega and, like it, is licensed under [CERN-OHL-W-2.0](./LICENSE.md).
-[`NOTICE.md`](./NOTICE.md) lists what comes from Delta Omega, every change with its date, and the MIT notices for two
-of the footprints.
+[`NOTICE.md`](./NOTICE.md) lists what comes from Delta Omega, every change with its date, and the MIT notice for the
+switch footprint.

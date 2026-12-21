@@ -22,6 +22,18 @@ These parts of Somite are Delta Omega's, by unspecworks, under CERN-OHL-W-2.0:
 One of those footprints is linked to an MIT-licensed project; its notice is under
 [Third-party notices](#third-party-notices).
 
+## What is Somite's own
+
+- The 36-key layout: 3×5 keys plus three thumb keys a side, set by a column-stagger rule.
+- The board generator. It places every part and draws every link by rule, and draws the board's outline from the
+  keycap openings.
+- The right half, with its own pin assignment.
+- A separate SOD-123 diode for each key, the magnetic sleep sensor, and the copper keep-out at the controller's
+  antenna.
+- The ZMK key matrix and both halves' pin files, apart from the left half's column pins.
+- The wiring check against that matrix, and the manufacturing-rules file.
+- The case.
+
 ## Modifications
 
 | Date | Change |
