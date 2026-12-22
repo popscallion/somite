@@ -153,3 +153,6 @@ own risk**, and note that no warranties or guarantees are provided.
 Somite is derived from Delta Omega and, like it, is licensed under [CERN-OHL-W-2.0](./LICENSE.md).
 [`NOTICE.md`](./NOTICE.md) lists what comes from Delta Omega, every change with its date, and the MIT notice for the
 switch footprint.
+
+How this is shared: [`PROPAGULE.md`](./PROPAGULE.md). Somite has not been built yet, so what it says about daily use and
+about working when released does not apply here yet.
