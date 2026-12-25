@@ -16,9 +16,7 @@ A thin wireless 36-key split keyboard with ultra-low-profile switches. Its desig
 - Column stagger: mikecinq's. The board's placement and wiring are drawn for it by rule.
 - The controller (Seeed XIAO nRF52840) and the battery sit in a tower beside the thumb keys, USB-C at the back.
 - No power switch: a magnetic (Hall-effect) sensor puts each half to sleep when the halves are stacked together and
-  wakes it when they are pulled apart (ZMK soft-off). Each sensor answers one pole, north on the left half and south on
-  the right, so a half's own magnets can't put it to sleep, and a sleep magnet glued in upside down shows the first time
-  the halves are stacked.
+  wakes it when they are pulled apart (ZMK soft-off).
 - Each key's diode is its own SOD-123 part, so the board can be factory-assembled.
 - Battery: a protected 301230 cell (about 110 mAh).
 

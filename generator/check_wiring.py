@@ -4,8 +4,8 @@ Run with KiCad's own Python:
   "$KICAD_PY" generator/check_wiring.py BOARD.kicad_pcb [left|right]      (left by default)
 For every key it follows the board's nets from the switch through its diode to a row and a column, to the controller
 pad each reaches, to the XIAO pin on that pad, to the matrix position the firmware scans there, and compares that
-with the position firmware/somite.dtsi gives that key. It also checks the sensor (its wiring, and that its part answers
-this half's pole), the battery's wiring, and the way to reset: no reset button, the controller's reset pad alone on its net, and a bare ground pad beside it for tweezers. It reads
+with the position firmware/somite.dtsi gives that key. It also checks the sensor and battery wiring, and the way to reset:
+no reset button, the controller's reset pad alone on its net, and a bare ground pad beside it for tweezers. It reads
 nothing from the generator: keys are placed by where they sit, and pins by Seeed's XIAO pinout.
 Exit 0 when everything matches, 1 with a list of what does not.
   "$KICAD_PY" generator/check_wiring.py --selftest
@@ -20,8 +20,6 @@ FW = os.path.join(os.path.dirname(HERE), 'firmware')
 # are D7, D8, D9, D10, 3V3, GND, 5V (Delta Omega's board carries the same nets on pads 12-14)
 XIAO = {**{str(n): f'D{n - 1}' for n in range(1, 8)}, '8': 'D7', '9': 'D8', '10': 'D9', '11': 'D10',
         '12': '3V3', '13': 'GND', '14': '5V'}
-# the pole each half's sensor must answer: stacked, one half is turned over, so they see opposite ones
-ONE_POLE = {'left': ('north', 'KTH1621SH-ST3'), 'right': ('south', 'DRV5032DUDBZR')}
 
 def gpios(text, prop):
     m = re.search(prop + r'\s*=(.*?);', text, re.S)
@@ -94,8 +92,7 @@ def check(b, half):
     near = tp_pad is not None and (tp_pad.GetPosition() - p21.GetPosition()).EuclideanNorm() <= pcbnew.FromMM(3.0)
     checks = [
         ('sensor output on D10', net('U2', '2') == HALL), ('sensor supply on 3V3', net('U2', '1') == V3),
-        ('sensor ground', net('U2', '3') == GND),
-        (f'the {half} sensor answers a {ONE_POLE[half][0]} pole ({ONE_POLE[half][1]})', fps['U2'].GetValue() == ONE_POLE[half][1]), ('pull-up R1 from the sensor output to 3V3', {net('R1', '1'), net('R1', '2')} == {V3, HALL}),
+        ('sensor ground', net('U2', '3') == GND), ('pull-up R1 from the sensor output to 3V3', {net('R1', '1'), net('R1', '2')} == {V3, HALL}),
         ('capacitor C1 across 3V3 and ground', {net('C1', '1'), net('C1', '2')} == {V3, GND}),
         ('battery pads on the controller\'s BAT+ pad and ground', {net('BT1', '1'), net('BT1', '2')} == {u1['15'], GND}),
         ('no reset button', not any(r.startswith('SW_RST') for r in fps)),
@@ -135,8 +132,6 @@ def selftest():
     b = pcbnew.LoadBoard(out); tp = next(f for f in b.GetFootprints() if f.GetReference() == 'TP1')
     tp.SetPosition(tp.GetPosition() + pcbnew.VECTOR2I(pcbnew.FromMM(4.0), 0))
     res['the tweezers pad moved 4 mm off is found (planted)'] = any('TP1' in x for x in check(b, 'left')[0])
-    b = pcbnew.LoadBoard(out); next(f for f in b.GetFootprints() if f.GetReference() == 'U2').SetValue(ONE_POLE['right'][1])
-    res['the other half\'s sensor is found (planted)'] = any('north pole' in x for x in check(b, 'left')[0])
     for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
     return all(res.values())
 
