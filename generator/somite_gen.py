@@ -29,6 +29,7 @@ IDS = uuid.UUID('5f0c2a64-6d1e-4c6b-9d55-3a0e1b7c2f18')         # the namespace 
 MM = pcbnew.FromMM
 W = 0.2                      # signal track width, as stock
 COLS = ['pinky', 'ring', 'middle', 'index', 'inner']
+SENSOR = {'left': 'KTH1621SH-ST3', 'right': 'DRV5032DUDBZR'}     # the magnetic sensors: north pole on the left half, south on the right
 
 def V(x, y): return pcbnew.VECTOR2I(MM(x), MM(y))
 
@@ -452,21 +453,27 @@ class Gen:
         tp = self.place(tp, 'TP1', ux + 0.6, uy - 7.2); tp.SetLayerAndFlip(pcbnew.B_Cu)
         for pd in tp.Pads(): pd.SetNet(self.net('GND'))
         self.tp = (ux + 0.6, uy - 7.2)
-        # magnetic sensor (omnipolar Hall switch, SOT-23) and its 0.1 uF capacitor. A magnet in the other half trips it
-        # when the halves are stacked. The left sensor sits 5 mm left of the inner column's centre line and 2.7 mm in
-        # from the back edge; the right half's magnet sits at that spot, mirrored. The left half's magnet sits 12.5 mm
-        # toward the controller and 1 mm toward the front of the left sensor, and the right sensor meets it there:
-        # at that spot, mirrored. The three parts keep the same arrangement on both halves (mirroring their places
-        # would cross the sensor's output over its supply): capacitor and pull-up sit beside the sensor as on the left.
+        # magnetic sensor (a Hall switch that answers one pole, SOT-23: 1 supply, 2 output, 3 ground) and its 0.1 uF
+        # capacitor. A magnet in the other half trips it when the halves are stacked. Stacking turns one half over, so
+        # the two sensors see opposite poles: the left's answers north, the right's south. A half's own magnet, beside
+        # its sensor, reaches it as the other pole and cannot trip it; and a magnet glued in upside down leaves the
+        # other half awake when the halves are stacked, so the mistake shows. The left sensor sits 5 mm left of the
+        # inner column's center line and 2.7 mm in from the back edge; the right half's magnet sits at that spot,
+        # mirrored. The left half's magnet sits 12.5 mm toward the controller and 1 mm toward the front of the left
+        # sensor, and the right sensor meets it there: at that spot, mirrored. The three parts keep the same
+        # arrangement on both halves (mirroring their places would cross the sensor's output over its supply):
+        # capacitor and pull-up sit beside the sensor as on the left.
         hx, hy = 4 * self.px - 5.0, top + 2.7
         if self.s < 0: hx, hy = M(hx + 12.5), hy + 1.0
         g = hx - 3.0
         h = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Package_TO_SOT_SMD.pretty'), 'SOT-23'), 'U2', hx, hy)
+        h.SetValue(SENSOR['left' if self.s > 0 else 'right'])
         for pd in h.Pads(): pd.SetNet(self.net({'1': '3V3', '2': 'HALL', '3': 'GND'}[pd.GetNumber()]))
         c = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Capacitor_SMD.pretty'), 'C_0603_1608Metric'), 'C1',
                        g, hy, 90)
         for pd in c.Pads(): pd.SetNet(self.net('3V3' if pd.GetNumber() == '1' else 'GND'))
-        # the sensor's output is open-drain: 1 MOhm pull-up to 3V3 (about 3 uA while the output is low), below the sensor
+        # a 1 MOhm pull-up to 3V3 (about 3 uA while the output is low), for a sensor with an open-drain output; the two
+        # named here drive their output both ways and do not need it. Below the sensor
         # with its courtyard CY_GAP below the sensor's (a fixed 2.4 mm below the sensor had overlapped them by 0.017 mm2)
         rp = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Resistor_SMD.pretty'), 'R_0603_1608Metric'), 'R1',
                         g + 1.5, hy)
