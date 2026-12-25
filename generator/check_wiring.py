@@ -5,8 +5,9 @@ Run with KiCad's own Python:
 For every key it follows the board's nets from the switch through its diode to a row and a column, to the controller
 pad each reaches, to the XIAO pin on that pad, to the matrix position the firmware scans there, and compares that
 with the position firmware/somite.dtsi gives that key. It also checks the sensor (its wiring, and that its part answers
-this half's pole), the battery's wiring, and the way to reset: no reset button, the controller's reset pad alone on its net, and a bare ground pad beside it for tweezers. It reads
-nothing from the generator: keys are placed by where they sit, and pins by Seeed's XIAO pinout.
+this half's pole), the battery's wiring, and the way to reset: no reset button, the controller's reset pad alone on its
+net, and a bare ground pad beside it for tweezers. It reads nothing from the generator: keys are placed by where they sit,
+and pins by Seeed's XIAO pinout.
 Exit 0 when everything matches, 1 with a list of what does not.
   "$KICAD_PY" generator/check_wiring.py --selftest
 generates a left half and checks it, then plants a diode turned round and two rows swapped, each of which must be found.
