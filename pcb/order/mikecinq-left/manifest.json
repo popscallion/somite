@@ -1,20 +1,20 @@
 {
  "what": "The order files for the mikecinq board's left half, as made from the generated board: each file's SHA-1 (12 digits) over its lines less the export's own date stamps. A board change that changes a file is followed by this manifest, made again from that clean commit.",
- "made_at": "c6d320bc4f7c",
+ "made_at": "cb10951f9773",
  "files": {
-  "B_Cu.gbl": "759ac34fb356",
-  "B_Mask.gbs": "6fb650202b72",
+  "B_Cu.gbl": "3d046ba5358a",
+  "B_Mask.gbs": "24b9e9b3b8bf",
   "B_Paste.gbp": "00f2294d2d0d",
-  "B_Silkscreen.gbo": "5d3721c40749",
-  "Edge_Cuts.gm1": "fbb20ccd30dd",
-  "F_Cu.gtl": "4f6ba522a00f",
-  "F_Mask.gts": "7c25b6fe9010",
-  "F_Paste.gtp": "e8d3cf30a5ba",
-  "F_Silkscreen.gto": "c716bafc33d7",
-  "NPTH.drl": "6591a73cfd33",
-  "PTH.drl": "8e3faf8d416d",
-  "job.gbrjob": "a9bd65cc71b6",
-  "parts.csv": "a763391416ef",
-  "positions.csv": "001c88b2b8ae"
+  "B_Silkscreen.gbo": "e34a4e180e4a",
+  "Edge_Cuts.gm1": "762689c912bf",
+  "F_Cu.gtl": "bfe54a6e7b05",
+  "F_Mask.gts": "8fd2136fa695",
+  "F_Paste.gtp": "e10b1834c112",
+  "F_Silkscreen.gto": "6deb61fb791a",
+  "NPTH.drl": "ca0c6c918397",
+  "PTH.drl": "faf20ff727fc",
+  "job.gbrjob": "0bce35f51243",
+  "parts.csv": "e48b3964161c",
+  "positions.csv": "6de56b8269d5"
  }
 }
