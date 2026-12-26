@@ -5,7 +5,9 @@ A thin wireless 36-key split keyboard with ultra-low-profile switches. Its desig
 
 > [!WARNING]
 > Somite is a work in progress and has not been built or ordered yet. The board is generated and checked; the case
-> has not been redesigned. Do not build from this repository yet.
+> has not been redesigned. Do not build from this repository yet. The case script in `case/` is an early draft that doesn't fit
+> this board: its magnets don't meet the sleep sensor, its deck touches the USB-C port, its cover rests on solder joints, and
+> it is too low for keycaps other than flat ones.
 
 
 ## Design
@@ -19,7 +21,7 @@ A thin wireless 36-key split keyboard with ultra-low-profile switches. Its desig
 - No power switch: a magnetic (Hall-effect) sensor puts each half to sleep when the halves are stacked together and
   wakes it when they are pulled apart (ZMK soft-off; the board is made for it, the firmware here doesn't set it up yet).
 - Each key's diode is its own SOD-123 part, so the board can be factory-assembled.
-- A 2.2 mm hole beside the inboard thumb key takes one of the case's M2 screws up through the board, so that corner is
+- A 2.5 mm hole beside the inboard thumb key takes one of the case's M2 screws up through the board, so that corner is
   held down too. The case script here (`case/somite_case.py`) screws beside the board only and leaves it empty.
 - Battery: a protected 301230 cell (about 110 mAh).
 
@@ -70,8 +72,8 @@ kicad-cli pcb drc somite-left.kicad_pcb
 "$KICAD_PY" generator/check_wiring.py somite-right.kicad_pcb right
 ```
 
-On a good board the design check lists about 380 results. Nearly all are silkscreen warnings; the 24 marked as errors are each
-switch's courtyard round its own diode (18) and the controller footprint's three half-pads at its window (6).
+On a good board the design check lists about 375 results. Nearly all are silkscreen warnings; the 21 marked as errors are each
+switch's courtyard round its own diode (18) and the controller footprint's three half-pads at its window (3).
 
 `somite_gen.py` places every part and draws the key, column, row and controller wiring by rule. It takes the switch,
 controller and battery-pad footprints from [`generator/footprints/`](./generator/footprints/), the rest
@@ -87,7 +89,8 @@ controller and the cell's leads). The generator writes that onto each part and r
 
 On the left half three ways lead past the controller, and each link takes one. The channel between the inner column
 and the controller carries the column bus and the rows; R1 comes down it from the inner column's top key and crosses
-under the controller between its pads 5 and 6. The sensor's links cross under the module's USB end. The two links
+under the controller between its pads 5 and 6. The sensor's links cross under the module's USB end, its supply and output on the
+bottom layer: the module's USB port stands through it there on four soldered legs, which are ground. The two links
 from the inboard thumb key pass the controller's lower cut-out on the right, one on each copper layer.
 
 The right half is the left half's layout mirrored, but its parts are not: the switches fit their footprint only one
@@ -111,12 +114,20 @@ tighter than 1.15 mm, so it sits evenly inside the case's pocket, whose corners 
 
 The controller's chip antenna sits in the module's end away from its USB-C port, a little off centre toward D0-D6. The
 generator keeps the module's last 4.5 mm, between its two rows of edge pads, free of copper: a rule area on both
-layers, which KiCad's design check enforces. The tracks that must pass that end (the battery's, and the two from the
-inboard thumb key) run along or outside the pad rows, and the generator refuses any track it draws inside it. Seeed gives no keep-out for the module, so the 4.5 mm is
-an estimate. Parts placed side by side by rule keep their courtyards apart: the sensor's pull-up sits with its
+layers, which runs 1.9 mm past the module's end as well and which KiCad's design check enforces. The tracks that must pass that end (the battery's, and the two from the
+inboard thumb key) run along or outside the pad rows, and the generator refuses any track it draws inside it. Seeed gives no keep-out for the module, so both are
+estimates. Parts placed side by side by rule keep their courtyards apart: the sensor's pull-up sits with its
 courtyard 0.1 mm below the sensor's.
 
-There is no reset button. Reset and the bootloader come from the keymap. When the firmware won't start, the way in is
+Some of the parts are soldered by hand after the board house has fitted the others, and the board leaves room for that and for
+the makers' tolerances. The generator refuses a part of the sensor's within 1.2 mm of one of the controller's or the battery's
+pads, and a plated hole with less than 0.18 mm of copper round it. The holes for the switches' locating pegs are drawn 0.1 to
+0.2 mm over what the pegs need. The diode lies in a hollow 1.2 mm high under its switch, so it must be no taller than 1.15 mm:
+the maker's named in the parts table is, others' go to 1.35.
+
+The board has no reset button. Reset and the bootloader are to come from the keymap, which isn't here yet (`firmware/` holds the
+key matrix and the pins). The module's own reset button and its charge light sit on its top beside the USB-C port, so a case whose
+opening for the port is open above leaves them in reach of a pin. The other way in is
 the controller's reset pad, which sits half across the edge of the window cut beneath the module and can be reached
 from below with the cover off: tweezers from it to the bare ground pad beside it (TP1, on the bottom layer), twice
 for the bootloader.
@@ -124,7 +135,7 @@ for the bootloader.
 Each script checks its own checks against faults planted on purpose:
 
 ```sh
-"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins, rounding, outside corners and folds, the identifiers, the keep-out, placing beside, a link left open or too near another refused, a layout the rules don't fit refused, the parts table
+"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins, rounding, outside corners and folds, the identifiers, the keep-out, placing beside, a link left open or too near another refused, room round hand-soldered pads, thin copper rings, a layout the rules don't fit refused, the parts table
 "$KICAD_PY" generator/check_wiring.py --selftest    # a diode turned round, two rows swapped and the tweezers pad moved off are found
 ```
 
@@ -165,5 +176,6 @@ Somite is derived from Delta Omega and, like it, is licensed under [CERN-OHL-W-2
 [`NOTICE.md`](./NOTICE.md) lists what comes from Delta Omega, every change with its date, and the MIT notice for the
 switch footprint.
 
-How this is shared: [`PROPAGULE.md`](./PROPAGULE.md). Somite has not been built yet, so what it says about daily use and
+How this is shared: [`PROPAGULE.md`](./PROPAGULE.md). It says credit is never required; the licenses here do require their
+notices to be kept. Somite has not been built yet, so what it says about daily use and
 about working when released does not apply here yet.

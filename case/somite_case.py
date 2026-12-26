@@ -1,5 +1,9 @@
 """Generate a Somite case half around a generated board: a top shell and a flat bottom cover.
 
+An early draft that doesn't fit today's board; don't build from it. Its magnets don't meet the board's sleep sensor (the nearest stands
+46 mm off), its deck overlaps the USB-C port by 0.06 mm, its cover rests on the solder joints under the board, and only flat keycaps
+stay under its rim. Its own check doesn't look for any of these.
+
   uv run --python 3.12 --with cadquery --with shapely python case/somite_case.py GEOMETRY.json OUTDIR [nylon|aluminium] \
       [rect|follow] [side|screw]
 GEOMETRY.json comes from case/board_geometry.py. Writes shell.step, cover.step, shell.stl, cover.stl and case.json

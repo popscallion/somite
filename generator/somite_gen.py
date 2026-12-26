@@ -2,13 +2,13 @@
 
 Run with KiCad's own Python (it carries the pcbnew module):
   "$KICAD_PY" generator/somite_gen.py PRESET OUT.kicad_pcb [left|right]      (left by default)
-The switch, controller and battery-pad footprints, the per-key wiring, the left half's row and column
-pins and the board's design settings come from Delta Omega's tested left board (rev 4, hand-solder), so the parts that
+The switch, controller and battery-pad footprints, the per-key wiring, the left half's column pins
+and the board's design settings come from Delta Omega's tested left board (rev 4, hand-solder), so the parts that
 are known to work are reused. The footprints are kept unchanged in footprints/somite.pretty (footprints/README.md says
-where each came from and under which licence), and the design settings in board-settings.kicad_pcb, a board with
+where each came from and under which license), and the design settings in board-settings.kicad_pcb, a board with
 nothing else on it. The generator changes some of them as it places them: each key's diode becomes its own SOD-123
-part, so the switch's diode pads are removed; the switch's contact pads are enlarged; the battery pads are spread
-apart. "Stock" in the comments below means that Delta Omega board, which the repository's history keeps.
+part, so the switch's diode pads are removed; the switch's contact pads and locating holes and the copper round the
+controller's plated holes are enlarged; the battery pads are spread apart. "Stock" in the comments below means that Delta Omega board, which the repository's history keeps.
 
 The right half is the left half's layout mirrored, but no part is: a switch fits its footprint only one way round,
 and the controller stays on top with its USB port at the back. So on the right half the controller's D0-D6 pads face
@@ -29,7 +29,9 @@ KLIB = '/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints'
 IDS = uuid.UUID('5f0c2a64-6d1e-4c6b-9d55-3a0e1b7c2f18')         # the namespace every item's identifier is derived in (fixed_ids)
 MM = pcbnew.FromMM
 W = 0.2                      # signal track width, as stock
-SCREW_HOLE, SCREW_WEB = 2.2, 1.0          # mm: an M2 screw's clearance hole (KiCad's MountingHole_2.2mm_M2), and the board kept between it and the board's edge
+SCREW_HOLE, SCREW_WEB = 2.5, 1.0          # mm: the hole an M2 screw goes up through, and the board kept between it and the board's edge. 0.25 round the screw: the
+                                          # board has 0.35 round it in the case, and at 2.2 the screw pinned one corner while a case printed small
+                                          # and a board milled large (each within its maker's limits) closed on the other, 106 mm away
 COLS = ['pinky', 'ring', 'middle', 'index', 'inner']
 
 def V(x, y): return pcbnew.VECTOR2I(MM(x), MM(y))
@@ -97,13 +99,15 @@ class Gen:
     # The controller's chip antenna lies in the module's end away from the USB port, about 1.8 mm off centre toward D0-D6,
     # about 4 mm by 2 mm (Seeed's pinout drawing and 3D model); Seeed gives no keep-out. An estimate: the last 4.5 mm of
     # the 21 mm module is kept clear of copper, between the two rows of edge pads.
-    XIAO_LEN, ANTENNA_END = 21.0, 4.5
+    # The area runs ANTENNA_PAST beyond the module's end too (an estimate as well): the antenna sits 0.1 mm inside that end, and
+    # the right half's thumb row crossed 0.6 mm outside it.
+    XIAO_LEN, ANTENNA_END, ANTENNA_PAST = 21.0, 4.5, 1.9
     def antenna_keepout(self, u):
         """No copper under the controller's antenna: a rule area over the module's last ANTENNA_END, from the inner ends of
         the D0-D6 pads to those of the pads opposite, on both copper layers, forbidding tracks, vias and copper fills. The
         end pads 7 and 8 sit inside that length (Seeed's land pattern), so the tracks that reach them run along their rows,
-        outside the area. KiCad's design check enforces it. -> its box (x0, y0, x1, y1)"""
-        T = pcbnew.ToMM
+        outside the area. KiCad's design check enforces it. -> its box over the module (x0, y0, x1, y1), less ANTENNA_PAST"""
+        T = pcbnew.ToMM; past = self.ANTENNA_PAST
         edge = [p for p in u.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and p.GetNumber() in [str(i) for i in range(1, 15)]]
         x0 = max(T(p.GetBoundingBox().GetRight()) for p in edge if int(p.GetNumber()) <= 7)
         x1 = min(T(p.GetBoundingBox().GetLeft()) for p in edge if int(p.GetNumber()) >= 8)
@@ -114,7 +118,7 @@ class Gen:
         z.SetDoNotAllowTracks(True); z.SetDoNotAllowVias(True); z.SetDoNotAllowZoneFills(True)
         z.SetDoNotAllowPads(False); z.SetDoNotAllowFootprints(False)     # the module's own pads lie in it
         ps = pcbnew.SHAPE_POLY_SET(); ps.NewOutline()
-        for x, y in ((box[0], box[1]), (box[2], box[1]), (box[2], box[3]), (box[0], box[3])): ps.Append(MM(x), MM(y))
+        for x, y in ((box[0], box[1]), (box[2], box[1]), (box[2], box[3] + past), (box[0], box[3] + past)): ps.Append(MM(x), MM(y))
         z.Outline().Append(ps); self.b.Add(z)
         return box
 
@@ -142,6 +146,7 @@ class Gen:
             elif n == '2': pd.SetNet(self.net(mid))
             elif n == '4': pd.SetNet(self.net(row))
             if n in ('1', '2') and pd.GetAttribute() == pcbnew.PAD_ATTRIB_PTH: self.contact_pad(pd)
+            if pd.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH: self.locating_hole(pd)
         d = pcbnew.FootprintLoad(os.path.join(KLIB, 'Diode_SMD.pretty'), 'D_SOD-123')
         d = self.place(d, f'D{i}', x + 0.5, y - 2.65)
         for pd in d.Pads(): pd.SetNet(self.net(row if pd.GetNumber() == '1' else mid))   # pad 1 = cathode = row
@@ -181,6 +186,16 @@ class Gen:
         pd.DeletePrimitivesList(pcbnew.F_Cu)
         pd.AddPrimitivePoly(pcbnew.F_Cu, poly, 0, True)
         pd.SetProperty(pcbnew.PAD_PROP_CASTELLATED)
+
+    # The holes the switches' pegs drop into. Kailh's sheet asks for 1.20 and 1.00 mm, no smaller; the board house may make a
+    # round unplated hole 0.08 smaller than drawn and a slot 0.2 (JLCPCB's capability page, read 2026-12-26), so Delta
+    # Omega's 1.05 and its 1.2 x 1.8 slot could come out too tight for the peg. Each is drawn over by more than that; the two holes on the
+    # left stand 1.55 apart, which leaves 0.45 of board between them, and the slot is as long as the 0.5 to the frame's pad behind it lets it be.
+    PEGS = {(1.05, 1.05): (1.1, 1.1), (1.2, 1.2): (1.3, 1.3), (1.2, 1.8): (1.4, 1.87)}
+    def locating_hole(self, pd):
+        T = pcbnew.ToMM; d = pd.GetDrillSize()
+        x, y = self.PEGS[(round(T(d.x), 3), round(T(d.y), 3))]
+        pd.SetDrillSize(pcbnew.VECTOR2I(MM(x), MM(y))); pd.SetSize(pcbnew.VECTOR2I(MM(x), MM(y)))
 
     def wire_columns(self, keys):
         bycol = {}
@@ -406,6 +421,10 @@ class Gen:
     # the pads facing the keys take R3, R2 and C5, which reach them on the top layer, and the sensor stays on D10.
     XIAO_PINS_RIGHT = {'1': 'C4', '2': 'C3', '3': 'C2', '4': 'C1', '5': 'R1', '6': 'C6', '7': 'R4', '8': 'R3', '9': 'R2',
                        '10': 'C5', '11': 'HALL', '12': '3V3', '13': 'GND', '14': 'VBUS', '15': 'BAT+', '21': 'RST'}
+    # mm of copper round the controller's plated holes: Delta Omega's land pattern leaves 0.1, the board house asks for 0.18 at
+    # least. Pads 7 and 14 take 0.28; the three half-holes at the window 0.2, no more, so that the pad under the module's
+    # BAT+ comes no nearer its minus pad beside it than it must.
+    RING = {'7': 0.28, '14': 0.28, '15': 0.2, '17': 0.2, '21': 0.2}
     TOWER_GAP = float(os.environ.get('SOMITE_TOWER_GAP', '3.0'))
     BATTERY = (13.5, 37.0)       # pocket for a protected 301230 cell, wires leaving the top end
     def add_tower(self, keys):
@@ -427,6 +446,8 @@ class Gen:
             # pad 17, under the module, keeps the net name it had on the stock board (an LED line there); nothing on
             # this board connects to it
             elif pd.GetNumber() == '17': pd.SetNet(self.net('L_LED_R3'))
+            if pd.GetAttribute() == pcbnew.PAD_ATTRIB_PTH:
+                d = 2 * (pcbnew.FromMM(self.RING[pd.GetNumber()])) + pd.GetDrillSize().x; pd.SetSize(pcbnew.VECTOR2I(d, d))
         self.antenna = self.antenna_keepout(u)
         by0 = top + 23.95 + 0.5
         self.battery = (cx - self.BATTERY[0] / 2, by0, cx + self.BATTERY[0] / 2, by0 + self.BATTERY[1])
@@ -458,14 +479,16 @@ class Gen:
         # case's round column over the magnet that faces it, with a wall's 0.8 mm left to the opening) and 2.7 mm in from the
         # back edge; the right half's magnet sits at that spot, mirrored. The right sensor sits 7.5 mm from the inner column's
         # center line toward the controller, 1 mm nearer the front, and the left half's magnet at that spot, mirrored. The three parts keep the same arrangement on both halves (mirroring their places
-        # would cross the sensor's output over its supply): capacitor and pull-up sit beside the sensor as on the left.
+        # would cross the sensor's output over its supply), but the capacitor, which stands on the sensor's side away from the
+        # controller on both: on the right it once stood 0.53 mm from the controller's 5 V pad, where an iron soldering that
+        # pad by hand could join the two (HAND_ROOM).
         hx, hy = 3 * self.px + self.KEYCAP[0] / 2 + self.CAP_CLEAR + 3.2, top + 2.7
         if self.s < 0: hx, hy = M(4 * self.px + 7.5), hy + 1.0
         g = hx - 3.0
         h = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Package_TO_SOT_SMD.pretty'), 'SOT-23'), 'U2', hx, hy)
         for pd in h.Pads(): pd.SetNet(self.net({'1': '3V3', '2': 'HALL', '3': 'GND'}[pd.GetNumber()]))
         c = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Capacitor_SMD.pretty'), 'C_0603_1608Metric'), 'C1',
-                       g, hy, 90)
+                       hx - self.s * 3.0, hy, 90 * self.s)               # (its 3V3 end toward the front on the left, the back on the right)
         for pd in c.Pads(): pd.SetNet(self.net('3V3' if pd.GetNumber() == '1' else 'GND'))
         # the sensor's output is open-drain: 1 MOhm pull-up to 3V3 (about 3 uA while the output is low), below the sensor
         # with its courtyard CY_GAP below the sensor's (a fixed 2.4 mm below the sensor had overlapped them by 0.017 mm2)
@@ -478,16 +501,20 @@ class Gen:
         pad = lambda fp, n: next(p.GetPosition() for p in fp.Pads() if p.GetNumber() == n)
         P = lambda v: (pcbnew.ToMM(v.x), pcbnew.ToMM(v.y))
         self.track([P(pad(rp, '2')), P(pad(h, '2'))], 'HALL')
-        self.track([P(pad(rp, '1')), P(pad(c, '1'))], '3V3')
-        # the capacitor's loop, short and fixed: the sensor's supply pad down the gap between the two parts to the
-        # capacitor's 3V3 pad, and its ground pad over the top of the sensor to the capacitor's other pad (a supply link led
-        # out between the capacitor's pads would neck below the 0.15 mm minimum width)
-        (s1x, s1y), (c1x, c1y) = P(pad(h, '1')), P(pad(c, '1'))
-        self.track([(s1x, s1y), (hx - 1.9, s1y), (hx - 2.1, s1y + 0.2), (hx - 2.1, c1y), (c1x, c1y)], '3V3')
+        # the capacitor's loop, short and fixed. Left: the sensor's supply pad down the gap between the two parts to the
+        # capacitor's 3V3 pad, which the pull-up's hangs on (a supply link led out between the capacitor's pads would neck below
+        # the 0.15 mm minimum width); its ground goes by the top layer with the controller's (wire_left_rest). Right: the supply
+        # down the same gap to the pull-up, and over the top of the sensor to the capacitor; the two ground pads face each other
+        (s1x, s1y), (c1x, c1y), (r1x, r1y) = P(pad(h, '1')), P(pad(c, '1')), P(pad(rp, '1'))
         (s3x, s3y), (c2x, c2y) = P(pad(h, '3')), P(pad(c, '2'))
-        if self.s < 0:     # (the left half's ground goes by the bottom layer, with the controller's: wire_left_rest)
-            self.track([(s3x, s3y), (s3x, hy - 1.25), (s3x - 0.4, hy - 1.65), (c2x + 0.4, hy - 1.65), (c2x, hy - 1.25),
-                        (c2x, c2y)], 'GND')
+        gap = [(s1x, s1y), (hx - 1.9, s1y), (hx - 2.1, s1y + 0.2)]
+        if self.s > 0:
+            self.track([(r1x, r1y), (c1x, c1y)], '3V3')
+            self.track(gap + [(hx - 2.1, c1y), (c1x, c1y)], '3V3')
+        else:
+            self.track(gap + [(hx - 2.1, r1y), (r1x, r1y)], '3V3')
+            self.track([(s1x, s1y), (s1x, hy - 1.25), (s1x + 0.4, hy - 1.65), (c1x - 0.4, hy - 1.65), (c1x, hy - 1.25), (c1x, c1y)], '3V3')
+            self.track([(s3x, s3y), (s3x + abs(c2y - s3y), c2y), (c2x, c2y)], 'GND')
         # BAT+ reaches the controller's underside pad 15, which sits half across the edge of the window cut beneath it:
         # on the bottom layer, ending inside the pad's ring 0.55 mm short of the window edge.
         # BAT+ passes the antenna end along the D0-D6 pads' row, on the bottom layer 8.8 mm left of the module's centre:
@@ -538,7 +565,7 @@ class Gen:
         # the thumb key next to it, in a row with it
         xh = (M(t3[2]) + self.KEYCAP[0] / 2 + self.CAP_CLEAR + x1) / 2
         assert x1 - xh >= SCREW_HOLE / 2 + SCREW_WEB, 'the strip beside the inboard thumb key is too narrow for the screw hole'
-        h = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'MountingHole.pretty'), 'MountingHole_2.2mm_M2'), 'H1', M(xh), self.stag[4] + 3 * self.py)
+        h = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'MountingHole.pretty'), 'MountingHole_2.5mm'), 'H1', M(xh), self.stag[4] + 3 * self.py)
         h.Reference().SetVisible(False)
 
     # ---- column links to the controller -----------------------------------------------------------------
@@ -633,7 +660,7 @@ class Gen:
         # R1: from the inner column's top-key row via, down beside the pads that face the keys, along the top lane
         far('R1', '5', [(x4 - 3.09, y4 - 8.11), (vx, y4 - 8.11), (vx, uy + 2.3)], uy + 2.3)   # via 0.24 mm above the pad
         # C6 and R4 from the inboard thumb, up under the battery, round the antenna's rule area (antenna_keepout) on the
-        # bottom layer. R4 straight up from its row via to just past the module's end, then along it into pad 7's plated
+        # bottom layer. R4 straight up from its row via to the area's end, then along it and up into pad 7's plated
         # hole from below, inside the D0-D6 pads' row (BAT+ passes outside it, at x -8.8). C6 1.355 mm to R4's right (placed from R4: placed
         # from the controller, as it was, it closed on R4 by every mm the keys came together), then
         # out past the lower cut-out (x 3.6 to 8.2 from the centre, to 12.55 below it), up under pads 8-9 (top layer only)
@@ -649,7 +676,8 @@ class Gen:
                         (cx6, uy + 5.08)])
         th7 = next(p for p in u.Pads() if p.GetNumber() == '7' and p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH)
         hx7, hy7 = P(th7.GetPosition())
-        self.track([(xr, y5 - 8.11), (xr, end + 0.7), (hx7, end + 0.7), (hx7, hy7)], 'R4', pcbnew.B_Cu)
+        ye = end + self.ANTENNA_PAST + W / 2 + 0.1                         # past the antenna's rule area
+        self.track([(xr, y5 - 8.11), (xr, ye), (hx7, ye), (hx7, hy7)], 'R4', pcbnew.B_Cu)
         # pads that face the keys, on the top layer: R3 and R2 from the inner column's row vias up the channel beside
         # the controller (R3 nearer it, to the lower pad), C5 over its top key (above that key's row via) and down
         top = P(self.u.GetPosition())[1] - 10.9
@@ -672,9 +700,10 @@ class Gen:
         link takes one:
           - the channel between the inner column and the controller (one bottom-layer lane between the switches' side tabs
             and the column bus's climbing lanes, and room beside the bus's vias): R1 down from the top key, R2 and R3 up;
-          - under the module's USB end, across its top: the sensor's links, ground on the bottom layer, its supply and
-            output on the top layer (under the module, never between its pads), then down between the window cut and the
-            far pads to pads 11-13;
+          - under the module's USB end, across its top: the sensor's links, ground on the top layer, its supply and
+            output on the bottom layer, then down between the window cut and the far pads to pads 11-13. The module's USB
+            shell stands through it on four soldered legs, which are ground: on the top layer under them only solder mask
+            would keep another net from them;
           - past its lower cut-out on the right, one lane a layer: R4 up the top layer into pad 8 from below, C6 up the
             bottom layer under the far pads to a via beside pad 10.
         The antenna's rule area closes the module's end between the pad rows, so nothing passes there; R1 crosses the
@@ -723,14 +752,13 @@ class Gen:
         self.track([(xr, r3[1]), (xr, p7[1])], 'R3', pcbnew.B_Cu); self.via(xr, p7[1], 'R3')
         self.track([(xr, p7[1]), p7, h7], 'R3')
         # ---- the sensor's links, across the module's USB end. Lanes from the board's back edge (copper 0.5 inside it):
-        # ground on the bottom layer, then the supply and the output on the top layer, the output CLR above pad 1
-        edge_cu = self.top + 0.5 + 0.05
-        y_gnd = edge_cu + h                                              # (its vias sit on it)
-        y_3v3 = y_gnd + 0.4
+        # ground on the top layer, the supply under it on the bottom layer and the output beside that. Each goes down to the bottom layer
+        # by a via clear of the ground lane, and turns up into its own
+        y_gnd = y_3v3 = self.top + 0.5 + 0.05 + c
         y_hall = y_3v3 + W + self.CLR
-        assert y_hall + c + self.CLR <= bb(smd('1'))[1] + 1e-6, 'the sensor\'s output lane too near pad 1'
+        y_via = y_gnd + c + self.CLR + h
         # down between the window cut and the far pads, the output nearest the window, the supply outside it, ground on
-        # the bottom layer outside both; the window's right edge, 0.5 mm copper to edge
+        # the top layer outside both; the window's right edge, 0.5 mm copper to edge
         win_r = max(T(g.GetBoundingBox().GetRight()) for g in u.GraphicalItems() if g.GetLayer() == pcbnew.Edge_Cuts
                     and T(g.GetBoundingBox().GetCenter().y) < uy + 2)
         x_hall = win_r + 0.5 + c + 0.05
@@ -740,33 +768,35 @@ class Gen:
         U2, C1, R1p = self.sens['U2'], self.sens['C1'], self.sens['R1']
         sp = lambda f, n: P(next(p.GetPosition() for p in f.Pads() if p.GetNumber() == n))
         hx, hy = P(U2.GetPosition())
-        # output: from the pull-up's sensor pad right, below the sensor, up beside it, across, down, into pad 11
+        # output: from the pull-up's sensor pad right, below the sensor, up beside it to a via, across, down, a via into pad 11
         rh = sp(R1p, '2'); xh = hx + 3.0
         p11 = pxy('11')
-        self.track([rh, (xh, rh[1]), (xh, y_hall), (x_hall, y_hall), (x_hall, p11[1]), p11], 'HALL')
-        # supply: from the sensor's supply pad up to its lane, across, down, into pad 12
+        self.track([rh, (xh, rh[1]), (xh, y_via)], 'HALL'); self.via(xh, y_via, 'HALL')
+        self.track([(xh, y_via), (xh + y_via - y_hall, y_hall), (x_hall, y_hall), (x_hall, p11[1]), (fv, p11[1])], 'HALL', pcbnew.B_Cu)
+        self.via(fv, p11[1], 'HALL'); self.track([(fv, p11[1]), p11], 'HALL')
+        # supply: from the sensor's supply pad up to a via on its lane, across, down, a via into pad 12
         s1 = sp(U2, '1'); p12 = pxy('12')
-        self.track([s1, (s1[0], y_3v3), (x_3v3, y_3v3), (x_3v3, p12[1]), p12], '3V3')
-        # ground: the sensor's ground pad and the capacitor's each by a via to the bottom-layer lane, which runs across and
-        # down to a via beside pad 13
-        s3, c2 = sp(U2, '3'), sp(C1, '2')
-        vg1, vg2 = (hx + 2.2, s3[1]), (c2[0], y_gnd)
-        self.track([s3, vg1], 'GND'); self.via(*vg1, 'GND')
-        self.track([c2, vg2], 'GND'); self.via(*vg2, 'GND')
-        p13 = pxy('13')
-        self.track([vg2, (x_gnd, y_gnd), (x_gnd, p13[1]), (fv, p13[1])], 'GND', pcbnew.B_Cu)
-        self.track([vg1, (vg1[0], y_gnd)], 'GND', pcbnew.B_Cu)
-        self.via(fv, p13[1], 'GND'); self.track([(fv, p13[1]), p13], 'GND')
-        # the tweezers pad: straight up to the ground lane, under the top-layer lanes
-        self.track([self.tp, (self.tp[0], y_gnd)], 'GND', pcbnew.B_Cu)
-        # the battery's minus pad: a via left of it, the bottom layer along to beside the bus's vias, up to the ground lane
+        self.track([s1, (s1[0], y_via)], '3V3'); self.via(s1[0], y_via, '3V3')
+        self.track([(s1[0], y_via), (s1[0] + y_via - y_3v3, y_3v3), (x_3v3, y_3v3), (x_3v3, p12[1]), (fv, p12[1])], '3V3', pcbnew.B_Cu)
+        self.via(fv, p12[1], '3V3'); self.track([(fv, p12[1]), p12], '3V3')
+        # ground: the capacitor's pad up to the lane, the sensor's up beside it, across and down into pad 13, all on top
+        s3, c2 = sp(U2, '3'), sp(C1, '2'); p13 = pxy('13'); xs3 = hx + 2.0
+        self.track([c2, (c2[0], y_gnd), (x_gnd, y_gnd), (x_gnd, p13[1]), p13], 'GND')
+        self.track([s3, (xs3, s3[1]), (xs3, y_gnd)], 'GND')
+        # what comes up to the ground lane from the bottom layer changes over in front of the output's lane: the tweezers pad, and
+        # the battery's minus pad (a via left of it, the bottom layer along to beside the bus's vias, and up)
+        yo = y_hall + c + self.CLR + h
+        assert yo + h + self.CLR <= bb(smd('1'))[1] + 1e-6, 'ground\'s way up to its lane too near pad 1'
+        self.track([self.tp, (self.tp[0], yo)], 'GND', pcbnew.B_Cu); self.via(self.tp[0], yo, 'GND')
+        self.track([(self.tp[0], yo), (self.tp[0], y_gnd)], 'GND')
         bm = next(p for p in self.bp.Pads() if p.GetNumber() == '1')
         bx0, _, _, _ = bb(bm); bmy = P(bm.GetPosition())[1]
         vb = (bx0 - h - 0.25, bmy)
         xg = self.vx + h + self.CLR + c + 0.05                          # beside the bus's vias
         assert xg + c + self.CLR <= ux - 8.8 - c + 1e-6, 'the ground lane too near BAT+\'s'
         self.track([P(bm.GetPosition()), vb], 'GND'); self.via(*vb, 'GND')
-        self.track([vb, (xg, bmy), (xg, y_gnd)], 'GND', pcbnew.B_Cu)
+        self.track([vb, (xg, bmy), (xg, yo)], 'GND', pcbnew.B_Cu); self.via(xg, yo, 'GND')
+        self.track([(xg, yo), (xg, y_gnd)], 'GND')
         # ---- past the lower cut-out on the right: one lane, a layer each
         cut = lower_cut(u)
         xs = ((cut[2] + 0.5 + c) + (self.tower_x1 - 0.5 - c)) / 2       # midway between the cut-out's and the board edge's limits
@@ -796,7 +826,7 @@ class Gen:
     def wire_right_rest(self):
         """The right half's controller lacks only the sensor's links and ground (wire_far_side draws every key's link). The
         sensor sits beside the pads that face the keys: its supply and output go straight to pads 12 and 11 on the top
-        layer. Ground: the capacitor's (the sensor's own is joined to it over the sensor) and the tweezers pad TP1 by a
+        layer. Ground: the sensor's and the capacitor's (joined between the two) and the tweezers pad TP1 by a
         bottom-layer lane under the module's USB end, down to a via beside pad 13; the battery's minus pad by the top
         layer under the battery and across the column bus's climbing lanes just below R3's link, then the bottom layer up
         between those lanes and the inner column's switches, over the tops of the lanes to a via, and the top layer
@@ -823,13 +853,14 @@ class Gen:
         xh = xc5 - W - self.CLR
         assert xh <= r2[0] + 0.4, 'the output link would leave the pull-up\'s pad sideways'
         self.track([r2, (xh, r2[1] + (r2[0] - xh)), (xh, p11[1] - 0.65), (xh - 0.65, p11[1]), p11], 'HALL')
-        # ground under the module's USB end: the capacitor's pad up to a via on the lane, the tweezers pad up to it, a via
-        # beside pad 13
+        # ground under the module's USB end: a via between the sensor's pad and the capacitor's, up to the lane, the tweezers pad
+        # up to it, a via beside pad 13
         y_gnd = self.top + 0.5 + 0.05 + h
         c2, p13 = sp(C1, '2'), pxy('13')
-        vg = (c2[0], y_gnd)
+        vg = (c2[0], c2[1] + 1.1)                                       # in front of the capacitor's ground pad
         self.track([c2, vg], 'GND'); self.via(*vg, 'GND')
-        self.track([self.tp, (self.tp[0], y_gnd), vg], 'GND', pcbnew.B_Cu)
+        xg_ = c2[0] - 1.1                                                # (the lane up, between the sensor and the capacitor)
+        self.track([self.tp, (self.tp[0], y_gnd), (xg_, y_gnd), (xg_, vg[1] - 1.1), vg], 'GND', pcbnew.B_Cu)
         self.track([(fv, y_gnd), (fv, p13[1])], 'GND', pcbnew.B_Cu)
         self.via(fv, p13[1], 'GND'); self.track([(fv, p13[1]), p13], 'GND')
         # the battery's minus pad
@@ -867,6 +898,8 @@ class Gen:
         links has KiCad follow the copper, and it gives a track lying on another net's pad that pad's net, which hides the short."""
         near = close_links(self.b)
         if near: raise SystemExit(f'links closer than {LINK_GAP} mm to other copper: {"; ".join(near)}')
+        for what, bad in (('parts too near a pad soldered by hand', hand_room(self.b)), ('copper too thin round a plated hole', thin_rings(self.b))):
+            if bad: raise SystemExit(f'{what}: {"; ".join(bad)}')
         left = open_links(self.b)
         if left: raise SystemExit(f'links the rules left open: {"; ".join(left)}')
 
@@ -1070,7 +1103,38 @@ def open_links(b):
     return out
 
 
+HAND_ROOM = 1.2    # mm between a pad of a part the board house fits and one of the controller's or the battery's, soldered by hand beside it: an iron's tip
 LINK_GAP = 0.2     # mm between a link and copper of another net, at least: twice what the board house can make (0.10), and under the 0.25 the rules leave
+
+
+def hand_room(b, room=HAND_ROOM):
+    """Every pad of the sensor, its capacitor and its pull-up nearer than `room` to one of the controller's or the battery's on its side:
+    ['C1 pad 2 (GND) 0.53 from U1 pad 14 (VBUS)']. Those are soldered by hand after the board house has fitted these. The switches are not
+    asked: each stands over its own diode."""
+    out = []; pads = lambda refs: [(f.GetReference(), p) for f in b.GetFootprints() if f.GetReference() in refs for p in f.Pads()]
+    for r, p in pads(('U2', 'C1', 'R1')):
+        for q, o in pads(('U1', 'BT1')):
+            for ly in (pcbnew.F_Cu, pcbnew.B_Cu):
+                if not (p.IsOnLayer(ly) and o.IsOnLayer(ly)): continue
+                a, c = p.GetEffectiveShape(ly), o.GetEffectiveShape(ly)
+                if a.Collide(c, MM(room) - 1):
+                    lo, hi = 0.0, room
+                    while hi - lo > 0.005: lo, hi = (lo, (lo + hi) / 2) if a.Collide(c, MM((lo + hi) / 2)) else ((lo + hi) / 2, hi)
+                    out.append(f'{r} pad {p.GetNumber()} ({p.GetNetname()}) {hi:.2f} from {q} pad {o.GetNumber()} ({o.GetNetname()})')
+    return sorted(set(out))
+
+
+def thin_rings(b, least=0.18):
+    """Every plated hole whose copper is narrower than `least` round it on a layer, where the board has copper round it at all sides: the smallest ring
+    the board house makes. The contacts' half-holes at the switch's slot are left out: their pads are drawn to a shape of their own (CONTACT)."""
+    out = []
+    for f in b.GetFootprints():
+        for p in f.Pads():
+            if p.GetAttribute() != pcbnew.PAD_ATTRIB_PTH or (f.GetReference().startswith('SW') and p.GetNumber() in ('1', '2')): continue
+            for ly in (pcbnew.F_Cu, pcbnew.B_Cu):
+                r = pcbnew.ToMM(min(p.GetSize(ly).x - p.GetDrillSize().x, p.GetSize(ly).y - p.GetDrillSize().y)) / 2
+                if r < least - 1e-6: out.append(f'{f.GetReference()} pad {p.GetNumber()} {r:.2f} on {pcbnew.LayerName(ly)}')
+    return out
 
 
 def close_links(b, gap=LINK_GAP):
@@ -1247,6 +1311,25 @@ def selftest():
     res['keep-out: a track along the pad row is allowed'] = keepout_hits(g3.b) == []
     g3.track([(box[0] + 2, box[1] - 1), (box[0] + 2, box[1] + 0.5)], 'X', pcbnew.B_Cu)
     res['keep-out: a track into it is found (planted)'] = keepout_hits(g3.b) == [('PCB_TRACK', 'X', 'B.Cu', 'antenna')]
+    past = box[3] + Gen.ANTENNA_PAST
+    g3b = Gen.__new__(Gen); g3b.b = pcbnew.BOARD(); g3b.nets = {}
+    u2 = pcbnew.FootprintLoad(FPLIB, KEPT['controller'].split(':')[-1], True); u2.SetPosition(V(50, 50)); g3b.b.Add(u2); g3b.antenna_keepout(u2)
+    g3b.track([(box[0] - 2, past + 0.2), (box[2] + 2, past + 0.2)], 'X', pcbnew.B_Cu)
+    res['keep-out: a track past the module\'s end, outside the area, is allowed'] = keepout_hits(g3b.b) == []
+    g3b.track([(box[0] - 2, box[3] + 0.7), (box[2] + 2, box[3] + 0.7)], 'X', pcbnew.B_Cu)
+    res['keep-out: one 0.7 outside the module\'s end is found (planted)'] = keepout_hits(g3b.b) == [('PCB_TRACK', 'X', 'B.Cu', 'antenna')]
+    # room round the pads soldered by hand: a capacitor 0.53 from the controller's 5 V pad is named (planted), one 1.5 from it is not
+    def beside_u1(d):
+        g6 = Gen.__new__(Gen); g6.b = pcbnew.BOARD(); g6.nets = {}
+        u6 = pcbnew.FootprintLoad(FPLIB, KEPT['controller'].split(':')[-1], True); u6.SetReference('U1'); u6.SetPosition(V(50, 50)); g6.b.Add(u6)
+        q = next(p for p in u6.Pads() if p.GetNumber() == '14' and p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD); q.SetNet(g6.net('VBUS'))
+        c6 = pcbnew.FootprintLoad(os.path.join(KLIB, 'Capacitor_SMD.pretty'), 'C_0603_1608Metric'); c6.SetReference('C1'); c6.SetOrientationDegrees(90); g6.b.Add(c6)
+        half = pcbnew.ToMM(max(p.GetBoundingBox().GetRight() for p in c6.Pads()) - c6.GetPosition().x); y = pcbnew.ToMM(q.GetPosition().y - (next(p for p in c6.Pads()).GetPosition().y - c6.GetPosition().y))
+        c6.SetPosition(V(pcbnew.ToMM(q.GetBoundingBox().GetRight()) + d + half, y)); return hand_room(g6.b)
+    near6 = beside_u1(0.53)
+    res[f'hand room: a capacitor 0.53 from the controller\'s 5 V pad is named (planted), one 1.5 from it is not {near6[:1]}'] = bool(near6) and '0.53 from U1 pad 14 (VBUS)' in near6[0] and beside_u1(1.5) == []
+    thin = thin_rings(g3.b)
+    res['rings: the controller as Delta Omega drew it has five plated holes with 0.1 round them (planted)'] = len({q.split(' ')[2] for q in thin}) == 5
     # placing below: the sensor's pull-up goes where its courtyard starts CY_GAP below the sensor's
     s = pcbnew.FootprintLoad(os.path.join(KLIB, 'Package_TO_SOT_SMD.pretty'), 'SOT-23'); s.SetPosition(V(0, 0))
     r = pcbnew.FootprintLoad(os.path.join(KLIB, 'Resistor_SMD.pretty'), 'R_0603_1608Metric'); r.SetPosition(V(-1.5, 0))
@@ -1323,12 +1406,16 @@ def selftest():
     res['close links: on the other layer, or of the same net, is clear'] = beside(0.0, pcbnew.F_Cu) == [] and beside(0.1, net='A') == []
     import tempfile
     with tempfile.TemporaryDirectory() as td:                    # (each half as written, so a generator that stops naming its parts, or lets links close up, fails)
-        bare = json.load(open(PARTS))['bare']; every, wide = [], []
+        bare = json.load(open(PARTS))['bare']; every, wide, room, pegs = [], [], [], []
         for half in ('left', 'right'):
             out = os.path.join(td, half + '.kicad_pcb'); Gen('mikecinq', out, half).run(out); bw = pcbnew.LoadBoard(out)
             every.append(all(f.HasField('Fitted') and f.GetFieldText('Fitted') in ('factory', 'hand') for f in bw.GetFootprints() if f.GetReference() not in bare)); wide.append(close_links(bw) == [])
+            room.append(hand_room(bw) == [] and thin_rings(bw) == [])
+            pegs.append(all(sorted((round(pcbnew.ToMM(p.GetDrillSize().x), 2), round(pcbnew.ToMM(p.GetDrillSize().y), 2)) for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH) == [(1.1, 1.1), (1.1, 1.1), (1.3, 1.3), (1.4, 1.87)] for f in bw.GetFootprints() if f.GetReference().startswith('SW')))
         res['parts: every part on both boards the generator writes says what it is and who fits it'] = all(every)
         res['close links: none on either board the generator writes'] = all(wide)
+        res['hand room, rings: none on either board the generator writes'] = all(room)
+        res['locating holes: a switch\'s four are drawn over what the pegs need, on both boards'] = all(pegs)
     for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
     sys.exit(0 if all(res.values()) else 1)
 

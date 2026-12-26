@@ -1,7 +1,7 @@
 {
   "what": "Every part on a board half: what it is, how many, and who fits it. The generator names each part on the board from this table and refuses a board that doesn't match it; the parts list and the placement file are made from the board. fitted: 'factory', placed by the board house, or 'hand', soldered by whoever builds the keyboard and left out of the placement file.",
   "parts": [
-    {"ref": "D", "count": 18, "value": "1N4148W", "maker": "Semtech", "number": "1N4148W", "footprint": "D_SOD-123", "fitted": "factory", "what": "one diode a key"},
+    {"ref": "D", "count": 18, "value": "1N4148W", "maker": "Semtech", "number": "1N4148W", "footprint": "D_SOD-123", "fitted": "factory", "what": "one diode a key, under its switch, where 1.2 mm of height is free: no taller than 1.15 mm (Semtech's is 1.05 to 1.15), so no other maker's in its place"},
     {"ref": "U2", "count": 1, "value": "DRV5032AJ", "maker": "Texas Instruments", "number": "DRV5032AJDBZR", "footprint": "SOT-23", "fitted": "factory", "what": "the magnetic sensor that feels the other half: either pole, open-drain, so it needs R1"},
     {"ref": "R1", "count": 1, "value": "1M 1%", "maker": "UNI-ROYAL", "number": "0603WAF1004T5E", "footprint": "R_0603_1608Metric", "fitted": "factory", "what": "the sensor's pull-up"},
     {"ref": "C1", "count": 1, "value": "100nF 50V X7R", "maker": "YAGEO", "number": "CC0603KRX7R9BB104", "footprint": "C_0603_1608Metric", "fitted": "factory", "what": "the sensor's supply capacitor"},
