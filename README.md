@@ -124,7 +124,7 @@ for the bootloader.
 Each script checks its own checks against faults planted on purpose:
 
 ```sh
-"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins, rounding, outside corners and folds, the identifiers, the keep-out, placing beside, a link left open named and a layout the rules don't fit refused, the parts table
+"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins, rounding, outside corners and folds, the identifiers, the keep-out, placing beside, a link left open or too near another refused, a layout the rules don't fit refused, the parts table
 "$KICAD_PY" generator/check_wiring.py --selftest    # a diode turned round, two rows swapped and the tweezers pad moved off are found
 ```
 

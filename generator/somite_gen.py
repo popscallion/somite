@@ -217,10 +217,9 @@ class Gen:
     # outside the openings along the back but 0.5 mm inside them up each step between columns, so the two outlines
     # crossed at every step and left the case slivers of wall there. The rule is saved in the board (board_geometry.py
     # exports it), so a case built with other openings can tell.
-    # In front of each column's front key the edge is the openings grown by SEAT, as along the back (at first shrunk by the case's clearance, GAP),
-    # so the case's wall round the board there is the opening's own wall: drawn from the key cells, the edge ran 0.5 mm
-    # inside the openings, the case's pocket wall 0.15 mm inside them, too thin to leave between the two, and the case took
-    # the pocket out to the openings instead, letting the board slide 0.5 mm forward rather than 0.35.
+    # In front of each column's front key the edge is the openings grown by SEAT too: the board is seated all round, and the
+    # case's ledge over it is as wide there as along the back. (Drawn from the key cells, it ran 0.5 mm inside the openings:
+    # the case had no ledge there, and the board could slide 0.5 mm forward rather than 0.35.)
     # Where the inboard thumb key's opening meets the controller tower's front edge from in front (the tower ends 0.5 mm
     # past the battery, wherever the stagger puts that key), the board reaches under the opening's outer back corner by SEAT
     # too, to where the opening's straight side begins (tower_corner).
@@ -455,7 +454,7 @@ class Gen:
         for pd in tp.Pads(): pd.SetNet(self.net('GND'))
         self.tp = (ux + 0.6, uy - 7.2)
         # magnetic sensor (omnipolar Hall switch, SOT-23) and its 0.1 uF capacitor. A magnet in the other half trips it
-        # when the halves are stacked. The left sensor sits 3.2 mm from the keycap opening of the third column (room for the
+        # when the halves are stacked. The left sensor sits 3.2 mm from the keycap opening of the index column (room for the
         # case's round column over the magnet that faces it, with a wall's 0.8 mm left to the opening) and 2.7 mm in from the
         # back edge; the right half's magnet sits at that spot, mirrored. The right sensor sits 7.5 mm from the inner column's
         # center line toward the controller, 1 mm nearer the front, and the left half's magnet at that spot, mirrored. The three parts keep the same arrangement on both halves (mirroring their places
@@ -863,6 +862,14 @@ class Gen:
             raise SystemExit(f'layout refused: its rules cannot draw the last links ({why}); links left open: '
                              + '; '.join(open_links(self.b)))
 
+    def check_links(self):
+        """Refuse a layout with a link closer than LINK_GAP to other copper, or one left open. In that order: finding the open
+        links has KiCad follow the copper, and it gives a track lying on another net's pad that pad's net, which hides the short."""
+        near = close_links(self.b)
+        if near: raise SystemExit(f'links closer than {LINK_GAP} mm to other copper: {"; ".join(near)}')
+        left = open_links(self.b)
+        if left: raise SystemExit(f'links the rules left open: {"; ".join(left)}')
+
     def run(self, out):
         keys = self.key_positions()
         for i, (c, r, x, y) in enumerate(keys, 1): self.add_key(i, c, r, x, y)
@@ -873,10 +880,7 @@ class Gen:
         self.add_outline(keys)
         hits = keepout_hits(self.b)
         if hits: raise SystemExit(f'tracks drawn by rule inside a keep-out area: {hits}')
-        left = open_links(self.b)
-        if left: raise SystemExit(f'links the rules left open: {"; ".join(left)}')
-        near = close_links(self.b)
-        if near: raise SystemExit(f'links closer than {LINK_GAP} mm to other copper: {"; ".join(near)}')
+        self.check_links()
         name_parts(self.b, json.load(open(PARTS)))
         fixed_ids(self.b)
         pcbnew.SaveBoard(out, self.b)
@@ -1066,7 +1070,7 @@ def open_links(b):
     return out
 
 
-LINK_GAP = 0.2     # mm between a link and copper of another net, at least: twice what the board house can make (0.10), and under the 0.24 the rules leave
+LINK_GAP = 0.2     # mm between a link and copper of another net, at least: twice what the board house can make (0.10), and under the 0.25 the rules leave
 
 
 def close_links(b, gap=LINK_GAP):
@@ -1303,6 +1307,19 @@ def selftest():
         g5 = Gen.__new__(Gen); g5.b = pcbnew.BOARD(); g5.nets = {}
         g5.track([(0, 0), (10, 0)], 'A', pcbnew.B_Cu); g5.track([(2, d), (8, d)], net, layer); return close_links(g5.b)
     res['close links: 0.25 apart is clear; 0.15 apart, or crossing, is named (planted)'] = beside(W + 0.25) == [] and all(len(q) == 1 and q[0].startswith('A and B on B.Cu') for q in (beside(W + 0.15), beside(0.0)))
+    # and the generator writes no board that has one: a track drawn 0.05 from another, its end on that one's pad, by the last rule of a layout (planted)
+    class Near(Gen):
+        def wire_rest(self, rules):
+            super().wire_rest(rules)
+            q = next(q for q in self.b.GetTracks() if q.Type() == pcbnew.PCB_TRACE_T and q.GetLayer() == pcbnew.B_Cu and q.GetLength() > pcbnew.FromMM(3))
+            x0, y0, x1, y1 = map(pcbnew.ToMM, (q.GetStart().x, q.GetStart().y, q.GetEnd().x, q.GetEnd().y)); n = pcbnew.ToMM(q.GetLength()); dx, dy = (y0 - y1) / n * (W + 0.05), (x1 - x0) / n * (W + 0.05)
+            self.track([(x0 + dx, y0 + dy), (x1 + dx, y1 + dy)], 'PLANTED', pcbnew.B_Cu)
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        out = os.path.join(td, 'left.kicad_pcb')
+        try: Near('mikecinq', out, 'left').run(out); why = ''
+        except SystemExit as e: why = str(e)
+        res['close links: a layout with one is refused, and the file left has no track in it (planted)'] = why.startswith('links closer than') and 'PLANTED' in why and len(pcbnew.LoadBoard(out).GetTracks()) == 0
     res['close links: on the other layer, or of the same net, is clear'] = beside(0.0, pcbnew.F_Cu) == [] and beside(0.1, net='A') == []
     import tempfile
     with tempfile.TemporaryDirectory() as td:                    # (each half as written, so a generator that stops naming its parts, or lets links close up, fails)
