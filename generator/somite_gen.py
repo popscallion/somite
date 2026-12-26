@@ -20,6 +20,7 @@ import pcbnew
 HERE = os.path.dirname(os.path.abspath(__file__))
 FPLIB = os.path.join(HERE, 'footprints', 'somite.pretty')       # the footprints kept from the stock board
 SETTINGS = os.path.join(HERE, 'board-settings.kicad_pcb')       # the stock board's design settings, on an empty board
+PARTS = os.path.join(HERE, 'parts.json')                        # what each part is and who fits it (name_parts)
 # The kept footprints, by the library name each carried on the stock board and still carries on the boards written
 # here; each is the file in FPLIB named after the part after the colon.
 KEPT = {'switch': 'Button_Switch_Keyboard:GENERIC_ULP_HANDSOLDER', 'controller': 'Module:XIAO-nRF52840',
@@ -864,6 +865,7 @@ class Gen:
         if hits: raise SystemExit(f'tracks drawn by rule inside a keep-out area: {hits}')
         left = open_links(self.b)
         if left: raise SystemExit(f'links the rules left open: {"; ".join(left)}')
+        name_parts(self.b, json.load(open(PARTS)))
         fixed_ids(self.b)
         pcbnew.SaveBoard(out, self.b)
         print(f'tower rises {self.tower_bump:.1f} mm above the keys; battery pocket {self.battery}')
@@ -1069,6 +1071,39 @@ def keepout_hits(b):
     return hits
 
 
+FIELDS = ('Manufacturer', 'MPN', 'Fitted')      # what name_parts writes on each part, beside its value
+
+
+def part_of(ref, parts):
+    """The table's rows for a reference: a row's own reference, or its letters where it stands for a numbered run (SW for
+    SW1 to SW18)."""
+    return [q for q in parts if q['ref'] == ref or (q['ref'].isalpha() and ref.rstrip('0123456789') == q['ref'])]
+
+
+def name_parts(b, table):
+    """Each part on the board named from the parts table (parts.json): its value, its maker and the maker's part number, and
+    who fits it. A part fitted by hand is left out of KiCad's placement file. Refused: a part the table doesn't have or
+    has twice, one on another footprint than the table's, a count that differs, and a part for the factory with no part
+    number. The table's bare pads are copper, not parts: they are left out of both lists."""
+    parts, wrong, seen = table['parts'], [], {}
+    wrong += [f'{ref}: a bare pad in the table, not on the board' for ref in table['bare'] if ref not in {f.GetReference() for f in b.GetFootprints()}]
+    for f in b.GetFootprints():
+        if f.GetReference() in table['bare']: f.SetAttributes(f.GetAttributes() | pcbnew.FP_EXCLUDE_FROM_BOM | pcbnew.FP_EXCLUDE_FROM_POS_FILES); continue
+        ref, fp = f.GetReference(), str(f.GetFPID().GetLibItemName())
+        rows = part_of(ref, parts)
+        if len(rows) != 1: wrong.append(f'{ref}: {len(rows)} rows in the parts table'); continue
+        q = rows[0]; seen[q['ref']] = seen.get(q['ref'], 0) + 1
+        if fp != q['footprint']: wrong.append(f'{ref}: on {fp}, the table says {q["footprint"]}')
+        f.SetValue(q['value'])
+        for k, v in zip(FIELDS, (q['maker'], q['number'], q['fitted'])): f.SetField(k, v); f.GetField(k).SetVisible(False)
+        if q['fitted'] == 'hand': f.SetAttributes(f.GetAttributes() | pcbnew.FP_EXCLUDE_FROM_POS_FILES)
+    for q in parts:
+        if q['fitted'] not in ('factory', 'hand'): wrong.append(f'{q["ref"]}: fitted by {q["fitted"]!r}, not factory or hand')
+        if q['fitted'] == 'factory' and not (q['maker'] and q['number']): wrong.append(f'{q["ref"]}: for the factory, with no part number')
+        if seen.get(q['ref'], 0) != q['count']: wrong.append(f'{q["ref"]}: {seen.get(q["ref"], 0)} on the board, the table says {q["count"]}')
+    if wrong: raise SystemExit('parts: ' + '; '.join(wrong))
+
+
 def fixed_ids(b):
     """Give every item on the board an identifier of its own, the same on every run: derived from what the item is (a
     footprint's reference; a pad's, drawing's or field's place in its footprint; a track's, via's, drawing's or zone's place
@@ -1203,6 +1238,35 @@ def selftest():
     except SystemExit as e: msg = str(e)
     res['links by rule: a rule that refuses refuses the layout, naming why and the links left open (planted)'] = (
         msg is not None and '(planted)' in msg and msg.endswith('X (RA pad 1 | RB pad 1)'))
+    # the parts table: a resistor and a hand-fitted one named from it, and each way the board and the table can disagree
+    marks = lambda f: (bool(f.GetAttributes() & pcbnew.FP_EXCLUDE_FROM_BOM), bool(f.GetAttributes() & pcbnew.FP_EXCLUDE_FROM_POS_FILES))
+    def named(refs, change=None):
+        bp = pcbnew.BOARD()
+        for ref in refs:
+            f = pcbnew.FootprintLoad(os.path.join(KLIB, 'Resistor_SMD.pretty'), 'R_0603_1608Metric'); f.SetReference(ref); bp.Add(f)
+        row = lambda ref, n, fitted: {'ref': ref, 'count': n, 'value': '1M', 'maker': 'M', 'number': 'N1', 'footprint': 'R_0603_1608Metric', 'fitted': fitted}
+        tb = {'parts': [row('R1', 1, 'factory'), row('H', 2, 'hand')], 'bare': {'TP1': ''}}
+        if change: change(tb)
+        try: name_parts(bp, tb)
+        except SystemExit as e: return str(e), None
+        return '', {f.GetReference(): ([f.GetValue()] + [f.GetFieldText(k) if f.HasField(k) else None for k in FIELDS], marks(f), any(f.GetField(k).IsVisible() for k in FIELDS if f.HasField(k))) for f in bp.GetFootprints()}
+    all_ = ('R1', 'H1', 'H2', 'TP1')
+    why, got = named(all_)
+    res['parts: each is named from the table, its fields hidden; one fitted by hand is not placed, a bare pad is in neither list'] = why == '' and (
+        got['R1'] == (['1M', 'M', 'N1', 'factory'], (False, False), False) and got['H2'] == (['1M', 'M', 'N1', 'hand'], (False, True), False) and got['TP1'][1] == (True, True))
+    refused = lambda text, refs=all_, change=None: text in named(refs, change)[0]
+    res['parts: one the table lacks is refused (planted)'] = refused('C9: 0 rows', (*all_, 'C9'))
+    res['parts: one the table has twice is refused (planted)'] = refused('R1: 2 rows', change=lambda q: q['parts'].append(dict(q['parts'][0])))
+    res['parts: too few or too many on the board are refused (planted)'] = refused('H: 1 on the board, the table says 2', ('R1', 'H1', 'TP1')) and refused('H: 3 on the board, the table says 2', (*all_, 'H3'))
+    res['parts: a bare pad the board lacks is refused (planted)'] = refused('TP1: a bare pad in the table, not on the board', ('R1', 'H1', 'H2'))
+    res['parts: another footprint than the table\'s is refused (planted)'] = refused('R1: on R_0603', change=lambda q: q['parts'][0].update(footprint='SOT-23'))
+    res['parts: one for the factory with no part number, or no maker, is refused (planted)'] = all(refused('R1: for the factory', change=lambda q: q['parts'][0].update({k: ''})) for k in ('number', 'maker'))
+    res['parts: one that says neither factory nor hand is refused (planted)'] = refused('not factory or hand', change=lambda q: q['parts'][1].update(fitted=''))
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:                    # (the board as written, so a generator that stops naming its parts fails)
+        out = os.path.join(td, 'b.kicad_pcb'); Gen('mikecinq', out).run(out); bw = pcbnew.LoadBoard(out)
+        bare = json.load(open(PARTS))['bare']
+        res['parts: every part on the board the generator writes says what it is and who fits it'] = all(f.HasField('Fitted') and f.GetFieldText('Fitted') in ('factory', 'hand') for f in bw.GetFootprints() if f.GetReference() not in bare)
     for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
     sys.exit(0 if all(res.values()) else 1)
 

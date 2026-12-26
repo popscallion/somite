@@ -75,6 +75,10 @@ the controller's links checks that the layout it is drawn for holds, and the gen
 doesn't fit, or any board with a link left open, naming the links, rather than leaving them to an autorouter. Everything
 needs KiCad 10.
 
+What each part is comes from one table, [`generator/parts.json`](./generator/parts.json): its value, its maker's part
+number, how many there are, and whether the board house places it or it is soldered by hand (the switches, the
+controller and the cell's leads). The generator writes that onto each part and refuses a board the table doesn't match.
+
 On the left half three ways lead past the controller, and each link takes one. The channel between the inner column
 and the controller carries the column bus and the rows; R1 comes down it from the inner column's top key and crosses
 under the controller between its pads 5 and 6. The sensor's links cross under the module's USB end. The two links
@@ -114,12 +118,13 @@ for the bootloader.
 Each script checks its own checks against faults planted on purpose:
 
 ```sh
-"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins, rounding, outside corners and folds, the identifiers, the keep-out, placing beside, a link left open named and a layout the rules don't fit refused
+"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins, rounding, outside corners and folds, the identifiers, the keep-out, placing beside, a link left open named and a layout the rules don't fit refused, the parts table
 "$KICAD_PY" generator/check_wiring.py --selftest    # a diode turned round, two rows swapped and the tweezers pad moved off are found
 ```
 
-Each board half's order files (the Gerbers, drill file, placement and BOM made from its generated board) are frozen by
-hash in `pcb/order/<board>-<half>/manifest.json`, so a change to what would be manufactured shows as a change there.
+Each board half's order files (the Gerbers, the drill files for plated and unplated holes, the parts list and the parts'
+positions, made from its generated board) are frozen by hash in `pcb/order/<board>-<half>/manifest.json`, so a change to
+what would be manufactured shows as a change there.
 
 [`case/board_geometry.py`](./case/board_geometry.py) exports what the case is built around from a generated board, and
 records where it came from: this repository's commit, whether the generator, firmware or case files had changes not
