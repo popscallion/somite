@@ -11,7 +11,7 @@ A thin wireless 36-key split keyboard with ultra-low-profile switches. Its desig
 ## Design
 
 - 36 keys: 3×5 plus three thumb keys a side, under the index and inner columns and one column further in, with no
-  splay. Keys sit 18 mm apart across and 17 mm apart down (Choc spacing).
+  splay. Keys sit 17 mm apart both ways, for keycaps 16.5 mm square.
 - Switches: Kailh PG1316S or Cherry MX ULP; one footprint takes either.
 - Column stagger: mikecinq's. The board's placement and wiring are drawn for it by rule.
 - The controller (Seeed XIAO nRF52840) and the battery sit in a tower beside the thumb keys, USB-C at the back.

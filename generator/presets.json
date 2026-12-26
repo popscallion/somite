@@ -1,6 +1,6 @@
 {
   "_comment": "Column stagger: mm the top key of each column sits below the middle column's top key. Order: pinky, ring, middle, index, inner.",
-  "pitch_x": 18.0,
+  "pitch_x": 17.0,
   "pitch_y": 17.0,
   "presets": {
     "mikecinq":   {"stagger": [7.0, 2.3, 0.0, 2.3, 4.8], "inboard_thumb_drop": 2.5}

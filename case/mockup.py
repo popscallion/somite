@@ -25,10 +25,11 @@ keys = [(x, -y) for x, y in geo['keys']]
 ux, uy = geo['controller'][0], -geo['controller'][1]
 bx0, by0, bx1, by1 = geo['battery']
 SW_H, CAP_H = 3.43, 1.2
+CAP = (geo['keycap_openings'] or {}).get('keycap', (17.5, 16.5))      # the board's own; Delta Omega's on a board that doesn't say
 parts = {
     'pcb': cq.Workplane('XY').polyline(list(board.exterior.coords)[:-1]).close().extrude(T),
     'switches': union([blk(x, y, 13.5, 13.0, T, SW_H) for x, y in keys]),
-    'keycaps': union([blk(x, y, 17.5, 16.5, T + SW_H, CAP_H) for x, y in keys]),
+    'keycaps': union([blk(x, y, *CAP, T + SW_H, CAP_H) for x, y in keys]),
     # module: its USB end (the back) is 10.5 mm behind its centre; the socket sticks out about 1.3 mm past that end
     'controller': blk(ux, uy, 17.8, 21.0, T, 2.2).union(blk(ux, uy + 10.5 - 3.4, 9.0, 7.5 + 1.3, T + 1.0, 3.2)),
     'battery': blk((bx0 + bx1) / 2, -(by0 + by1) / 2, 12.5, 35.0, T, 3.45),

@@ -29,6 +29,7 @@ KLIB = '/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints'
 IDS = uuid.UUID('5f0c2a64-6d1e-4c6b-9d55-3a0e1b7c2f18')         # the namespace every item's identifier is derived in (fixed_ids)
 MM = pcbnew.FromMM
 W = 0.2                      # signal track width, as stock
+SCREW_HOLE, SCREW_WEB = 2.2, 1.0          # mm: an M2 screw's clearance hole (KiCad's MountingHole_2.2mm_M2), and the board kept between it and the board's edge
 COLS = ['pinky', 'ring', 'middle', 'index', 'inner']
 
 def V(x, y): return pcbnew.VECTOR2I(MM(x), MM(y))
@@ -197,13 +198,13 @@ class Gen:
         for r, ks in byrow.items():
             ks.sort()
             for (x0, y0), (x1, y1) in zip(ks, ks[1:]):
-                # across, then a vertical step in the gap between the two columns (each row on its own lane, so no
-                # two rows' steps can meet whatever the stagger), then across into the next key's row via
-                # the step sits inside the HIGHER column's board area, one lane per row (0.5 mm apart), 0.95 mm in from
-                # the column boundary so the rounded board corners stay clear; every lane keeps 0.5 mm from the
-                # switch locating holes either side, which sit 3.2 mm from the boundary
+                # across, then a vertical step in the gap between the two columns, then across into the next key's row via.
+                # The step sits inside the HIGHER column's board area, 0.95 mm in from the column boundary so the rounded
+                # board corners stay clear. All rows step on that one line: a step is as long as the stagger, and the rows
+                # are farther apart than that, so no two can meet
+                assert abs(y1 - y0) < self.py - 0.5, 'stagger step too large: two rows\' steps would meet'
                 side = 1 if y1 < y0 else -1
-                gx = (x0 + x1) / 2 + side * (0.95 + 0.5 * (r % 3))
+                gx = (x0 + x1) / 2 + side * 0.95
                 self.track([(x0 - 3.09, y0 - 8.11), (gx, y0 - 8.11), (gx, y1 - 8.11), (x1 - 3.09, y1 - 8.11)],
                            f'R{r+1}', pcbnew.B_Cu)
 
@@ -223,7 +224,7 @@ class Gen:
     # Where the inboard thumb key's opening meets the controller tower's front edge from in front (the tower ends 0.5 mm
     # past the battery, wherever the stagger puts that key), the board reaches under the opening's outer back corner by SEAT
     # too, to where the opening's straight side begins (tower_corner).
-    KEYCAP = (17.5, 16.5)        # keycap footprint (x, y), centred on the switch
+    KEYCAP = (16.5, 16.5)        # keycap footprint (x, y), centred on the switch
     CAP_CLEAR, CAP_R_OUT, SEAT = 0.75, 1.5, 0.46
     IN_R = 0.8                   # mm: the board's inside corners. The board house's router leaves about 0.5 at an inside corner
                                  # (JLC support, relayed 2023; not on its current pages), so 0.8 keeps 0.3 over it
@@ -459,8 +460,8 @@ class Gen:
         # toward the controller and 1 mm toward the front of the left sensor, and the right sensor meets it there:
         # at that spot, mirrored. The three parts keep the same arrangement on both halves (mirroring their places
         # would cross the sensor's output over its supply): capacitor and pull-up sit beside the sensor as on the left.
-        hx, hy = 4 * self.px - 5.0, top + 2.7
-        if self.s < 0: hx, hy = M(hx + 12.5), hy + 1.0
+        hx, hy = 3 * self.px + self.KEYCAP[0] / 2 + self.CAP_CLEAR + 3.2, top + 2.7
+        if self.s < 0: hx, hy = M(4 * self.px + 7.5), hy + 1.0
         g = hx - 3.0
         h = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Package_TO_SOT_SMD.pretty'), 'SOT-23'), 'U2', hx, hy)
         for pd in h.Pads(): pd.SetNet(self.net({'1': '3V3', '2': 'HALL', '3': 'GND'}[pd.GetNumber()]))
@@ -533,6 +534,13 @@ class Gen:
         # dent in the edge on a steeper stagger)
         y0 = min(self.tower_front, cy0) - self.JOIN - 1.0
         self.tower_foot = ((t3[2], y0, x1, fy) if self.s > 0 else (-x1, y0, t3[2], fy))
+        # a screw's hole through the board's inboard front corner, so the case can hold the board and its cover down beside the
+        # inboard thumb key: in the middle of the bare strip between that key's opening and the board's edge, level with
+        # the thumb key next to it, in a row with it
+        xh = (M(t3[2]) + self.KEYCAP[0] / 2 + self.CAP_CLEAR + x1) / 2
+        assert x1 - xh >= SCREW_HOLE / 2 + SCREW_WEB, 'the strip beside the inboard thumb key is too narrow for the screw hole'
+        h = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'MountingHole.pretty'), 'MountingHole_2.2mm_M2'), 'H1', M(xh), self.stag[4] + 3 * self.py)
+        h.Reference().SetVisible(False)
 
     # ---- column links to the controller -----------------------------------------------------------------
     LANE = [6.2, 6.87, 7.54, 8.21]     # bus lanes for C1-C4, mm below each column's bottom-row key

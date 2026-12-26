@@ -9,5 +9,8 @@
     {"ref": "U1", "count": 1, "value": "XIAO nRF52840", "maker": "Seeed Studio", "number": "102010448", "footprint": "XIAO-nRF52840", "fitted": "hand", "what": "the controller"},
     {"ref": "BT1", "count": 1, "value": "LiPo cell leads", "maker": "", "number": "", "footprint": "simple_tht_fp", "fitted": "hand", "what": "the pads the cell's two leads are soldered to"}
   ],
-  "bare": {"TP1": "the ground pad for the reset tweezers: bare copper, no part"}
+  "bare": {
+    "TP1": "the ground pad for the reset tweezers: bare copper, no part",
+    "H1": "a hole for one of the case's M2 screws: no copper, no part"
+  }
 }

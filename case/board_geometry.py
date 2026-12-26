@@ -48,13 +48,32 @@ def part(f):
             'at': P(f.GetPosition()), 'deg': round(f.GetOrientationDegrees(), 4), 'courtyard': rings, 'pads': [box(p.GetBoundingBox()) for p in f.Pads()]}
 
 
+holes = [r for r in sorted(fps) if r.startswith('H') and r[1:].isdigit()]        # (the generator's names for them: H1 ...)
+
+def joints(f, near=1.2):
+    """Where a footprint is soldered through the board, so where solder can stand below it: a box round each of its plated holes' pads, those
+    within `near` of each other (a switch's two contacts) in one."""
+    out = []
+    for p in f.Pads():
+        if p.GetAttribute() != pcbnew.PAD_ATTRIB_PTH: continue
+        b = p.GetBoundingBox(); q = [mm(b.GetLeft()), mm(b.GetTop()), mm(b.GetRight()), mm(b.GetBottom())]
+        for o in [o for o in out if q[0] - near < o[2] and o[0] < q[2] + near and q[1] - near < o[3] and o[1] < q[3] + near]:
+            out.remove(o); q = [min(q[0], o[0]), min(q[1], o[1]), max(q[2], o[2]), max(q[3], o[3])]
+        out.append(q)
+    return [[round(v, 4) for v in q] for q in out]
+
+
 geo = {
     'board': src, 'thickness': round(mm(b.GetDesignSettings().GetBoardThickness()), 3),
     'outline': outline, 'outline_sharp': sharp, 'keys': keys, 'battery': battery,
     'controller': P(fps['U1'].GetPosition()), 'sensor': P(fps['U2'].GetPosition()), 'keycap_openings': rule,
-    # every footprint on either side, so a case can model each part it is built around and refuse a board carrying one
+    # the holes for the case's screws: each one's center and diameter
+    'screw_holes': [P(fps[r].GetPosition()) + [round(mm(next(iter(fps[r].Pads())).GetDrillSize().x), 3)] for r in holes],
+    # where solder stands below the board: [reference, box]
+    'joints': [[r, q] for r, f in sorted(fps.items()) for q in joints(f)],
+    # every footprint on either side but those holes, so a case can model each part it is built around and refuse a board carrying one
     # it has no size for
-    'parts': [part(f) for r, f in sorted(fps.items())],
+    'parts': [part(f) for r, f in sorted(fps.items()) if r not in holes],
 }
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 git = lambda *a: subprocess.run(['git', '-C', root, *a], capture_output=True, text=True).stdout.strip()
