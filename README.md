@@ -11,13 +11,16 @@ A thin wireless 36-key split keyboard with ultra-low-profile switches. Its desig
 ## Design
 
 - 36 keys: 3×5 plus three thumb keys a side, under the index and inner columns and one column further in, with no
-  splay. Keys sit 17 mm apart both ways, for keycaps 16.5 mm square.
+  splay. Keys sit 17 mm apart both ways, for keycaps up to 16.5 mm square (Kailh's own, or mikefive's printed ones; Delta
+  Omega's, 17.5 mm wide, don't fit).
 - Switches: Kailh PG1316S or Cherry MX ULP; one footprint takes either.
 - Column stagger: mikecinq's. The board's placement and wiring are drawn for it by rule.
 - The controller (Seeed XIAO nRF52840) and the battery sit in a tower beside the thumb keys, USB-C at the back.
 - No power switch: a magnetic (Hall-effect) sensor puts each half to sleep when the halves are stacked together and
-  wakes it when they are pulled apart (ZMK soft-off).
+  wakes it when they are pulled apart (ZMK soft-off; the board is made for it, the firmware here doesn't set it up yet).
 - Each key's diode is its own SOD-123 part, so the board can be factory-assembled.
+- A 2.2 mm hole beside the inboard thumb key takes one of the case's M2 screws up through the board, so that corner is
+  held down too. The case script here (`case/somite_case.py`) screws beside the board only and leaves it empty.
 - Battery: a protected 301230 cell (about 110 mAh).
 
 
@@ -66,6 +69,9 @@ kicad-cli pcb drc somite-left.kicad_pcb
 "$KICAD_PY" generator/somite_gen.py mikecinq somite-right.kicad_pcb right
 "$KICAD_PY" generator/check_wiring.py somite-right.kicad_pcb right
 ```
+
+On a good board the design check lists about 380 results. Nearly all are silkscreen warnings; the 24 marked as errors are each
+switch's courtyard round its own diode (18) and the controller footprint's three half-pads at its window (6).
 
 `somite_gen.py` places every part and draws the key, column, row and controller wiring by rule. It takes the switch,
 controller and battery-pad footprints from [`generator/footprints/`](./generator/footprints/), the rest

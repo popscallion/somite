@@ -217,14 +217,14 @@ class Gen:
     # outside the openings along the back but 0.5 mm inside them up each step between columns, so the two outlines
     # crossed at every step and left the case slivers of wall there. The rule is saved in the board (board_geometry.py
     # exports it), so a case built with other openings can tell.
-    # In front of each column's front key the edge is the openings shrunk by the case's clearance around the board (GAP),
+    # In front of each column's front key the edge is the openings grown by SEAT, as along the back (at first shrunk by the case's clearance, GAP),
     # so the case's wall round the board there is the opening's own wall: drawn from the key cells, the edge ran 0.5 mm
     # inside the openings, the case's pocket wall 0.15 mm inside them, too thin to leave between the two, and the case took
     # the pocket out to the openings instead, letting the board slide 0.5 mm forward rather than 0.35.
     # Where the inboard thumb key's opening meets the controller tower's front edge from in front (the tower ends 0.5 mm
     # past the battery, wherever the stagger puts that key), the board reaches under the opening's outer back corner by SEAT
     # too, to where the opening's straight side begins (tower_corner).
-    KEYCAP = (16.5, 16.5)        # keycap footprint (x, y), centred on the switch
+    KEYCAP = (16.5, 16.5)        # keycap footprint (x, y), centered on the switch
     CAP_CLEAR, CAP_R_OUT, SEAT = 0.75, 1.5, 0.46
     IN_R = 0.8                   # mm: the board's inside corners. The board house's router leaves about 0.5 at an inside corner
                                  # (JLC support, relayed 2023; not on its current pages), so 0.8 keeps 0.3 over it
@@ -455,10 +455,10 @@ class Gen:
         for pd in tp.Pads(): pd.SetNet(self.net('GND'))
         self.tp = (ux + 0.6, uy - 7.2)
         # magnetic sensor (omnipolar Hall switch, SOT-23) and its 0.1 uF capacitor. A magnet in the other half trips it
-        # when the halves are stacked. The left sensor sits 5 mm left of the inner column's centre line and 2.7 mm in
-        # from the back edge; the right half's magnet sits at that spot, mirrored. The left half's magnet sits 12.5 mm
-        # toward the controller and 1 mm toward the front of the left sensor, and the right sensor meets it there:
-        # at that spot, mirrored. The three parts keep the same arrangement on both halves (mirroring their places
+        # when the halves are stacked. The left sensor sits 3.2 mm from the keycap opening of the third column (room for the
+        # case's round column over the magnet that faces it, with a wall's 0.8 mm left to the opening) and 2.7 mm in from the
+        # back edge; the right half's magnet sits at that spot, mirrored. The right sensor sits 7.5 mm from the inner column's
+        # center line toward the controller, 1 mm nearer the front, and the left half's magnet at that spot, mirrored. The three parts keep the same arrangement on both halves (mirroring their places
         # would cross the sensor's output over its supply): capacitor and pull-up sit beside the sensor as on the left.
         hx, hy = 3 * self.px + self.KEYCAP[0] / 2 + self.CAP_CLEAR + 3.2, top + 2.7
         if self.s < 0: hx, hy = M(4 * self.px + 7.5), hy + 1.0
@@ -635,20 +635,22 @@ class Gen:
         far('R1', '5', [(x4 - 3.09, y4 - 8.11), (vx, y4 - 8.11), (vx, uy + 2.3)], uy + 2.3)   # via 0.24 mm above the pad
         # C6 and R4 from the inboard thumb, up under the battery, round the antenna's rule area (antenna_keepout) on the
         # bottom layer. R4 straight up from its row via to just past the module's end, then along it into pad 7's plated
-        # hole from below, inside the D0-D6 pads' row (BAT+ passes outside it, at x -8.8). C6 1.355 mm to R4's right, then
+        # hole from below, inside the D0-D6 pads' row (BAT+ passes outside it, at x -8.8). C6 1.355 mm to R4's right (placed from R4: placed
+        # from the controller, as it was, it closed on R4 by every mm the keys came together), then
         # out past the lower cut-out (x 3.6 to 8.2 from the centre, to 12.55 below it), up under pads 8-9 (top layer only)
         # to pad 6's height, and across to its via, above the rule area.
         x5, y5 = 5 * -px, self.stag[4] + 3 * self.py + self.indrop
+        xr, x6 = x5 - 3.09, x5 - 3.09 + 1.355
         self.track([(x5 + 2.2, y5 - 6.8), (x5 + 2.2, y5 - 8.85)], 'C6')   # over the thumb row's bottom-layer track
         self.via(x5 + 2.2, y5 - 8.85, 'C6')
         end = self.antenna[3]
         cut = lower_cut(u)
         cx6 = cut[2] + 0.5 + W / 2 + 0.45                                  # 0.5 mm copper-to-edge, and a lane's spare
-        far('C6', '6', [(x5 + 2.2, y5 - 8.85), (ux + 1.0, y5 - 8.85), (ux + 1.0, cut[3] + 0.75), (cx6, cut[3] + 0.75),
+        far('C6', '6', [(x5 + 2.2, y5 - 8.85), (x6, y5 - 8.85), (x6, cut[3] + 0.75), (cx6, cut[3] + 0.75),
                         (cx6, uy + 5.08)])
         th7 = next(p for p in u.Pads() if p.GetNumber() == '7' and p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH)
         hx7, hy7 = P(th7.GetPosition())
-        self.track([(x5 - 3.09, y5 - 8.11), (x5 - 3.09, end + 0.7), (hx7, end + 0.7), (hx7, hy7)], 'R4', pcbnew.B_Cu)
+        self.track([(xr, y5 - 8.11), (xr, end + 0.7), (hx7, end + 0.7), (hx7, hy7)], 'R4', pcbnew.B_Cu)
         # pads that face the keys, on the top layer: R3 and R2 from the inner column's row vias up the channel beside
         # the controller (R3 nearer it, to the lower pad), C5 over its top key (above that key's row via) and down
         top = P(self.u.GetPosition())[1] - 10.9
@@ -873,6 +875,8 @@ class Gen:
         if hits: raise SystemExit(f'tracks drawn by rule inside a keep-out area: {hits}')
         left = open_links(self.b)
         if left: raise SystemExit(f'links the rules left open: {"; ".join(left)}')
+        near = close_links(self.b)
+        if near: raise SystemExit(f'links closer than {LINK_GAP} mm to other copper: {"; ".join(near)}')
         name_parts(self.b, json.load(open(PARTS)))
         fixed_ids(self.b)
         pcbnew.SaveBoard(out, self.b)
@@ -1059,6 +1063,30 @@ def open_links(b):
         if len(pieces) > 1: out.append(f'{net} ({" | ".join(sorted(pieces))})')
     n = c.GetUnconnectedCount(True)
     if n and not out: out.append(f'{n} open by KiCad\'s count, at no pad')
+    return out
+
+
+LINK_GAP = 0.2     # mm between a link and copper of another net, at least: twice what the board house can make (0.10), and under the 0.24 the rules leave
+
+
+def close_links(b, gap=LINK_GAP):
+    """Every track or via nearer than `gap` to copper of another net on one of its layers, a short included: ['R4 and C6 on B.Cu near (x, y)'].
+    The rules place links from different parts of the layout (the keys, the controller), so a change of the spacing can bring two together with
+    every link still drawn whole; the design check's own limit is the board house's, half this."""
+    out, seen = [], set()
+    items = [(t, t.GetNetname(), t.GetBoundingBox()) for t in b.GetTracks()] + [(p, p.GetNetname(), p.GetBoundingBox()) for f in b.GetFootprints() for p in f.Pads()]
+    n = len(b.GetTracks())
+    for ly in (pcbnew.F_Cu, pcbnew.B_Cu):
+        on = [(i, q, net, bb, q.GetEffectiveShape(ly)) for i, (q, net, bb) in enumerate(items) if q.IsOnLayer(ly)]
+        for a in range(len(on)):
+            i, q, net, bb, sh = on[a]
+            if i >= n: break                                         # (tracks and vias come first; a pad beside a pad is its footprint's own)
+            big = pcbnew.BOX2I(bb.GetPosition(), bb.GetSize()); big.Inflate(MM(gap))
+            for j, q2, net2, bb2, sh2 in on[a + 1:]:
+                if net2 == net or not big.Intersects(bb2) or not sh.Collide(sh2, MM(gap) - 1): continue
+                k = (min(net, net2), max(net, net2), ly)
+                if k in seen: continue
+                seen.add(k); c = q.GetPosition(); out.append(f'{k[0] or "a pad with no net"} and {k[1]} on {pcbnew.LayerName(ly)} near ({pcbnew.ToMM(c.x):.1f}, {pcbnew.ToMM(c.y):.1f})')
     return out
 
 
@@ -1270,11 +1298,20 @@ def selftest():
     res['parts: another footprint than the table\'s is refused (planted)'] = refused('R1: on R_0603', change=lambda q: q['parts'][0].update(footprint='SOT-23'))
     res['parts: one for the factory with no part number, or no maker, is refused (planted)'] = all(refused('R1: for the factory', change=lambda q: q['parts'][0].update({k: ''})) for k in ('number', 'maker'))
     res['parts: one that says neither factory nor hand is refused (planted)'] = refused('not factory or hand', change=lambda q: q['parts'][1].update(fitted=''))
+    # links too close: two tracks 0.25 apart are not, 0.15 apart or crossing (planted) are named; nor are two on different layers, or of one net
+    def beside(d, layer=pcbnew.B_Cu, net='B'):
+        g5 = Gen.__new__(Gen); g5.b = pcbnew.BOARD(); g5.nets = {}
+        g5.track([(0, 0), (10, 0)], 'A', pcbnew.B_Cu); g5.track([(2, d), (8, d)], net, layer); return close_links(g5.b)
+    res['close links: 0.25 apart is clear; 0.15 apart, or crossing, is named (planted)'] = beside(W + 0.25) == [] and all(len(q) == 1 and q[0].startswith('A and B on B.Cu') for q in (beside(W + 0.15), beside(0.0)))
+    res['close links: on the other layer, or of the same net, is clear'] = beside(0.0, pcbnew.F_Cu) == [] and beside(0.1, net='A') == []
     import tempfile
-    with tempfile.TemporaryDirectory() as td:                    # (the board as written, so a generator that stops naming its parts fails)
-        out = os.path.join(td, 'b.kicad_pcb'); Gen('mikecinq', out).run(out); bw = pcbnew.LoadBoard(out)
-        bare = json.load(open(PARTS))['bare']
-        res['parts: every part on the board the generator writes says what it is and who fits it'] = all(f.HasField('Fitted') and f.GetFieldText('Fitted') in ('factory', 'hand') for f in bw.GetFootprints() if f.GetReference() not in bare)
+    with tempfile.TemporaryDirectory() as td:                    # (each half as written, so a generator that stops naming its parts, or lets links close up, fails)
+        bare = json.load(open(PARTS))['bare']; every, wide = [], []
+        for half in ('left', 'right'):
+            out = os.path.join(td, half + '.kicad_pcb'); Gen('mikecinq', out, half).run(out); bw = pcbnew.LoadBoard(out)
+            every.append(all(f.HasField('Fitted') and f.GetFieldText('Fitted') in ('factory', 'hand') for f in bw.GetFootprints() if f.GetReference() not in bare)); wide.append(close_links(bw) == [])
+        res['parts: every part on both boards the generator writes says what it is and who fits it'] = all(every)
+        res['close links: none on either board the generator writes'] = all(wide)
     for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
     sys.exit(0 if all(res.values()) else 1)
 

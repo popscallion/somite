@@ -7,7 +7,8 @@ GEOMETRY.json comes from case/board_geometry.py. Writes shell.step, cover.step, 
 
 The layout follows Delta Omega's: the board sits in the bottom of an open-bottomed shell, the keys come up through one
 opening in its top deck, and the keycaps stay just below the rim, so two halves can rest face to face. Unlike Delta
-Omega, nothing screws through the board: the shell's outline is the board's outline with its notches filled in, the
+Omega, nothing screws through the board (the hole it has for a case screw, board_geometry.py's screw_holes, is left empty
+here): the shell's outline is the board's outline with its notches filled in, the
 filled parts are solid, and a flat cover screws into inserts there and clamps the board from below.
 """
 import json, math, os, sys
