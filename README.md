@@ -34,7 +34,8 @@ license, CERN-OHL-W-2.0. This repository began as a copy of Delta Omega's, and i
 **From Delta Omega**, taken from its left board (rev 4, hand-solder):
 
 - Three footprints: the key switch, the Seeed XIAO nRF52840 controller and the battery pads. When the generator places
-  them, it removes the switch's diode pads, enlarges the switch's two contact pads and spreads the battery pads apart.
+  them, it removes the switch's diode pads, enlarges the switch's two contact pads and its locating holes and the copper round the
+  controller's plated holes, and spreads the battery pads apart.
 - The board's design settings: two copper layers, the stackup and the solder-mask expansion.
 - The wiring inside each key: the tracks and via from the switch to its diode, its row and its column, and the column
   link from one key to the next.
@@ -121,8 +122,9 @@ courtyard 0.1 mm below the sensor's.
 
 Some of the parts are soldered by hand after the board house has fitted the others, and the board leaves room for that and for
 the makers' tolerances. The generator refuses a part of the sensor's within 1.2 mm of one of the controller's or the battery's
-pads, and a plated hole with less than 0.18 mm of copper round it. The holes for the switches' locating pegs are drawn 0.1 to
-0.2 mm over what the pegs need. The diode lies in a hollow 1.2 mm high under its switch, so it must be no taller than 1.15 mm:
+pads, and a plated hole with less than 0.18 mm of copper round it. It refuses a via whose hole
+comes within 0.2 mm of a pad too, where the pad's solder would run down it. The holes for the switches' locating pegs are drawn 0.1 to
+0.2 mm over the pegs, Kailh's and Cherry's. The diode lies in a hollow 1.2 mm high under its switch, so it must be no taller than 1.15 mm:
 the maker's named in the parts table is, others' go to 1.35.
 
 The board has no reset button. Reset and the bootloader are to come from the keymap, which isn't here yet (`firmware/` holds the

@@ -190,12 +190,19 @@ class Gen:
     # The holes the switches' pegs drop into. Kailh's sheet asks for 1.20 and 1.00 mm, no smaller; the board house may make a
     # round unplated hole 0.08 smaller than drawn and a slot 0.2 (JLCPCB's capability page, read 2026-12-26), so Delta
     # Omega's 1.05 and its 1.2 x 1.8 slot could come out too tight for the peg. Each is drawn over by more than that; the two holes on the
-    # left stand 1.55 apart, which leaves 0.45 of board between them, and the slot is as long as the 0.5 to the frame's pad behind it lets it be.
-    PEGS = {(1.05, 1.05): (1.1, 1.1), (1.2, 1.2): (1.3, 1.3), (1.2, 1.8): (1.4, 1.87)}
+    # left stand 1.55 apart, which leaves 0.45 of board between them. The slot takes either switch's peg (the Cherry's sits 0.53 further back) and runs 0.12
+    # past each at least; the frame's pad behind it gives up FRAME_TRIM at that end, so that 0.5 is kept between them.
+    PEGS = {(1.05, 1.05): (1.1, 1.1, 0.0), (1.2, 1.2): (1.3, 1.3, 0.0), (1.2, 1.8): (1.4, 1.98, -0.05)}      # its size, and how far it moves back
+    FRAME_TRIM = 0.11
     def locating_hole(self, pd):
         T = pcbnew.ToMM; d = pd.GetDrillSize()
-        x, y = self.PEGS[(round(T(d.x), 3), round(T(d.y), 3))]
-        pd.SetDrillSize(pcbnew.VECTOR2I(MM(x), MM(y))); pd.SetSize(pcbnew.VECTOR2I(MM(x), MM(y)))
+        x, y, back = self.PEGS[(round(T(d.x), 3), round(T(d.y), 3))]
+        pd.SetDrillSize(pcbnew.VECTOR2I(MM(x), MM(y))); pd.SetSize(pcbnew.VECTOR2I(MM(x), MM(y))); pd.Move(V(0, back))
+        if not back: return
+        lo = lambda p: T(p.GetBoundingBox().GetBottom())
+        behind = max((p for p in pd.GetParentFootprint().Pads() if p.GetNumber() == '3' and p.GetBoundingBox().GetLeft() < pd.GetPosition().x < p.GetBoundingBox().GetRight()
+                      and lo(p) < T(pd.GetBoundingBox().GetTop())), key=lo)
+        s = behind.GetSize(); behind.SetSize(pcbnew.VECTOR2I(s.x, s.y - MM(self.FRAME_TRIM))); behind.Move(V(0, -self.FRAME_TRIM / 2))
 
     def wire_columns(self, keys):
         bycol = {}
@@ -776,8 +783,9 @@ class Gen:
         self.via(fv, p11[1], 'HALL'); self.track([(fv, p11[1]), p11], 'HALL')
         # supply: from the sensor's supply pad up to a via on its lane, across, down, a via into pad 12
         s1 = sp(U2, '1'); p12 = pxy('12')
-        self.track([s1, (s1[0], y_via)], '3V3'); self.via(s1[0], y_via, '3V3')
-        self.track([(s1[0], y_via), (s1[0] + y_via - y_3v3, y_3v3), (x_3v3, y_3v3), (x_3v3, p12[1]), (fv, p12[1])], '3V3', pcbnew.B_Cu)
+        xv3 = s1[0] + 1.3                                                # (beside the pad, not at its edge: VIA_PAD)
+        self.track([s1, (s1[0], y_via), (xv3, y_via)], '3V3'); self.via(xv3, y_via, '3V3')
+        self.track([(xv3, y_via), (xv3 + y_via - y_3v3, y_3v3), (x_3v3, y_3v3), (x_3v3, p12[1]), (fv, p12[1])], '3V3', pcbnew.B_Cu)
         self.via(fv, p12[1], '3V3'); self.track([(fv, p12[1]), p12], '3V3')
         # ground: the capacitor's pad up to the lane, the sensor's up beside it, across and down into pad 13, all on top
         s3, c2 = sp(U2, '3'), sp(C1, '2'); p13 = pxy('13'); xs3 = hx + 2.0
@@ -898,7 +906,7 @@ class Gen:
         links has KiCad follow the copper, and it gives a track lying on another net's pad that pad's net, which hides the short."""
         near = close_links(self.b)
         if near: raise SystemExit(f'links closer than {LINK_GAP} mm to other copper: {"; ".join(near)}')
-        for what, bad in (('parts too near a pad soldered by hand', hand_room(self.b)), ('copper too thin round a plated hole', thin_rings(self.b))):
+        for what, bad in (('parts too near a pad soldered by hand', hand_room(self.b)), ('copper too thin round a plated hole', thin_rings(self.b)), ('a via at a pad', vias_at_pads(self.b))):
             if bad: raise SystemExit(f'{what}: {"; ".join(bad)}')
         left = open_links(self.b)
         if left: raise SystemExit(f'links the rules left open: {"; ".join(left)}')
@@ -1104,6 +1112,7 @@ def open_links(b):
 
 
 HAND_ROOM = 1.2    # mm between a pad of a part the board house fits and one of the controller's or the battery's, soldered by hand beside it: an iron's tip
+VIA_PAD = 0.2      # mm between a via's hole and a pad, its own net's too, at least: nearer, the solder paste on the pad runs down the hole
 LINK_GAP = 0.2     # mm between a link and copper of another net, at least: twice what the board house can make (0.10), and under the 0.25 the rules leave
 
 
@@ -1122,6 +1131,22 @@ def hand_room(b, room=HAND_ROOM):
                     while hi - lo > 0.005: lo, hi = (lo, (lo + hi) / 2) if a.Collide(c, MM((lo + hi) / 2)) else ((lo + hi) / 2, hi)
                     out.append(f'{r} pad {p.GetNumber()} ({p.GetNetname()}) {hi:.2f} from {q} pad {o.GetNumber()} ({o.GetNetname()})')
     return sorted(set(out))
+
+
+def vias_at_pads(b, least=VIA_PAD):
+    """Every via whose hole comes nearer than `least` to a pad with solder on it, whatever its net: ['3V3 via at (62.3, -10.2) 0.00 from U2 pad 1']."""
+    out = []; T = pcbnew.ToMM
+    pads = [(f, p) for f in b.GetFootprints() for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD]
+    for v in b.GetTracks():
+        if v.Type() != pcbnew.PCB_VIA_T: continue
+        q = v.GetPosition(); r = v.GetDrillValue() // 2
+        for f, p in pads:
+            sh = p.GetEffectivePolygon(pcbnew.F_Cu if p.IsOnLayer(pcbnew.F_Cu) else pcbnew.B_Cu)
+            if not sh.Collide(q, r + MM(least) - 1000): continue
+            lo, hi = 0.0, least                                          # (how near, to 0.01)
+            while hi - lo > 0.005: lo, hi = (lo, (lo + hi) / 2) if sh.Collide(q, r + MM((lo + hi) / 2)) else ((lo + hi) / 2, hi)
+            out.append(f'{v.GetNetname()} via at ({T(q.x):.1f}, {T(q.y):.1f}) {lo:.2f} from {f.GetReference()} pad {p.GetNumber()}')
+    return out
 
 
 def thin_rings(b, least=0.18):
@@ -1316,8 +1341,8 @@ def selftest():
     u2 = pcbnew.FootprintLoad(FPLIB, KEPT['controller'].split(':')[-1], True); u2.SetPosition(V(50, 50)); g3b.b.Add(u2); g3b.antenna_keepout(u2)
     g3b.track([(box[0] - 2, past + 0.2), (box[2] + 2, past + 0.2)], 'X', pcbnew.B_Cu)
     res['keep-out: a track past the module\'s end, outside the area, is allowed'] = keepout_hits(g3b.b) == []
-    g3b.track([(box[0] - 2, box[3] + 0.7), (box[2] + 2, box[3] + 0.7)], 'X', pcbnew.B_Cu)
-    res['keep-out: one 0.7 outside the module\'s end is found (planted)'] = keepout_hits(g3b.b) == [('PCB_TRACK', 'X', 'B.Cu', 'antenna')]
+    g3b.track([(box[0] - 2, box[3] + 1.8), (box[2] + 2, box[3] + 1.8)], 'X', pcbnew.B_Cu)
+    res['keep-out: one 1.8 outside the module\'s end is found (planted)'] = keepout_hits(g3b.b) == [('PCB_TRACK', 'X', 'B.Cu', 'antenna')]
     # room round the pads soldered by hand: a capacitor 0.53 from the controller's 5 V pad is named (planted), one 1.5 from it is not
     def beside_u1(d):
         g6 = Gen.__new__(Gen); g6.b = pcbnew.BOARD(); g6.nets = {}
@@ -1327,7 +1352,13 @@ def selftest():
         half = pcbnew.ToMM(max(p.GetBoundingBox().GetRight() for p in c6.Pads()) - c6.GetPosition().x); y = pcbnew.ToMM(q.GetPosition().y - (next(p for p in c6.Pads()).GetPosition().y - c6.GetPosition().y))
         c6.SetPosition(V(pcbnew.ToMM(q.GetBoundingBox().GetRight()) + d + half, y)); return hand_room(g6.b)
     near6 = beside_u1(0.53)
-    res[f'hand room: a capacitor 0.53 from the controller\'s 5 V pad is named (planted), one 1.5 from it is not {near6[:1]}'] = bool(near6) and '0.53 from U1 pad 14 (VBUS)' in near6[0] and beside_u1(1.5) == []
+    res[f'hand room: a capacitor 0.53 from the controller\'s 5 V pad is named, and one 1.15 (planted); one 1.25 from it is not {near6[:1]}'] = bool(near6) and '0.53 from U1 pad 14 (VBUS)' in near6[0] and bool(beside_u1(1.15)) and beside_u1(1.25) == []
+    # a via at a pad's edge: its hole touching it is named, its own net's too (planted); 0.25 from it is not
+    def via_by(d):
+        g7 = Gen.__new__(Gen); g7.b = pcbnew.BOARD(); g7.nets = {}
+        r7 = pcbnew.FootprintLoad(os.path.join(KLIB, 'Resistor_SMD.pretty'), 'R_0603_1608Metric'); r7.SetReference('R1'); g7.b.Add(r7)
+        p7 = min(r7.Pads(), key=lambda p: p.GetPosition().x); p7.SetNet(g7.net('X')); g7.via(pcbnew.ToMM(p7.GetBoundingBox().GetLeft()) - 0.15 - d, 0, 'X'); return vias_at_pads(g7.b)
+    res['vias: one whose hole touches a pad, or stands 0.15 from it, is named, its own net\'s too (planted); 0.25 is clear'] = len(via_by(0.0)) == 1 and len(via_by(0.15)) == 1 and via_by(0.25) == []
     thin = thin_rings(g3.b)
     res['rings: the controller as Delta Omega drew it has five plated holes with 0.1 round them (planted)'] = len({q.split(' ')[2] for q in thin}) == 5
     # placing below: the sensor's pull-up goes where its courtyard starts CY_GAP below the sensor's
@@ -1410,11 +1441,11 @@ def selftest():
         for half in ('left', 'right'):
             out = os.path.join(td, half + '.kicad_pcb'); Gen('mikecinq', out, half).run(out); bw = pcbnew.LoadBoard(out)
             every.append(all(f.HasField('Fitted') and f.GetFieldText('Fitted') in ('factory', 'hand') for f in bw.GetFootprints() if f.GetReference() not in bare)); wide.append(close_links(bw) == [])
-            room.append(hand_room(bw) == [] and thin_rings(bw) == [])
-            pegs.append(all(sorted((round(pcbnew.ToMM(p.GetDrillSize().x), 2), round(pcbnew.ToMM(p.GetDrillSize().y), 2)) for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH) == [(1.1, 1.1), (1.1, 1.1), (1.3, 1.3), (1.4, 1.87)] for f in bw.GetFootprints() if f.GetReference().startswith('SW')))
+            room.append(hand_room(bw) == [] and thin_rings(bw) == [] and vias_at_pads(bw) == [])
+            pegs.append(all(sorted((round(pcbnew.ToMM(p.GetDrillSize().x), 2), round(pcbnew.ToMM(p.GetDrillSize().y), 2)) for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH) == [(1.1, 1.1), (1.1, 1.1), (1.3, 1.3), (1.4, 1.98)] for f in bw.GetFootprints() if f.GetReference().startswith('SW')))
         res['parts: every part on both boards the generator writes says what it is and who fits it'] = all(every)
         res['close links: none on either board the generator writes'] = all(wide)
-        res['hand room, rings: none on either board the generator writes'] = all(room)
+        res['hand room, rings, vias at pads: none on either board the generator writes'] = all(room)
         res['locating holes: a switch\'s four are drawn over what the pegs need, on both boards'] = all(pegs)
     for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
     sys.exit(0 if all(res.values()) else 1)

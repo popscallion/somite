@@ -3,7 +3,7 @@
 The three footprints the board generator ([`../somite_gen.py`](../somite_gen.py)) places besides KiCad's own. They
 are kept exactly as they were on Delta Omega's left board (rev 4, hand-solder) by unspecworks, licensed under
 CERN-OHL-W-2.0. The generator changes some of them as it places them: it removes the switch's diode pads, enlarges its
-two contact pads and spreads the battery pads apart. Each keeps the library name it had on Delta Omega's board, and the
+two contact pads and locating holes and the copper round the controller's plated holes, and spreads the battery pads apart. Each keeps the library name it had on Delta Omega's board, and the
 boards the generator writes carry those names.
 
 | File | Part | Where it comes from |
