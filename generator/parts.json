@@ -5,7 +5,7 @@
     {"ref": "U2", "count": 1, "value": "DRV5032AJ", "maker": "Texas Instruments", "number": "DRV5032AJDBZR", "footprint": "SOT-23", "fitted": "factory", "what": "the magnetic sensor that feels the other half: either pole, open-drain, so it needs R1"},
     {"ref": "R1", "count": 1, "value": "1M 1%", "maker": "UNI-ROYAL", "number": "0603WAF1004T5E", "footprint": "R_0603_1608Metric", "fitted": "factory", "what": "the sensor's pull-up"},
     {"ref": "C1", "count": 1, "value": "100nF 50V X7R", "maker": "YAGEO", "number": "CC0603KRX7R9BB104", "footprint": "C_0603_1608Metric", "fitted": "factory", "what": "the sensor's supply capacitor"},
-    {"ref": "SW", "count": 18, "value": "PG1316S", "maker": "Kailh", "number": "CPG1316S01D02", "footprint": "GENERIC_ULP_HANDSOLDER", "fitted": "hand", "what": "one switch a key; the footprint takes a Cherry MX ULP as well"},
+    {"ref": "SW", "count": 18, "value": "PG1316S", "maker": "Kailh", "number": "CPG1316S01D02-01", "footprint": "GENERIC_ULP_HANDSOLDER", "fitted": "hand", "what": "one switch a key, with the light spring (35 gf at its peak; the same number without -01 is 60); the footprint takes a Cherry MX ULP as well"},
     {"ref": "U1", "count": 1, "value": "XIAO nRF52840", "maker": "Seeed Studio", "number": "102010448", "footprint": "XIAO-nRF52840", "fitted": "hand", "what": "the controller"},
     {"ref": "BT1", "count": 1, "value": "LiPo cell leads", "maker": "", "number": "", "footprint": "simple_tht_fp", "fitted": "hand", "what": "the pads the cell's two leads are soldered to"}
   ],
