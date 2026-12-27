@@ -1,6 +1,6 @@
 {
  "what": "The order files for the mikecinq board's right half, as made from the generated board: each file's SHA-1 (12 digits) over its lines less the export's own date stamps. A board change that changes a file is followed by this manifest, made again from that clean commit.",
- "made_at": "d6403d394314",
+ "made_at": "3edbbfa4bf8d",
  "files": {
   "B_Cu.gbl": "bb9f714e7255",
   "B_Mask.gbs": "9ed926d22f96",
@@ -14,7 +14,7 @@
   "NPTH.drl": "3e427aa990a6",
   "PTH.drl": "335dece827fb",
   "job.gbrjob": "ef3b00254165",
-  "parts.csv": "e24bc618513c",
+  "parts.csv": "47756ad656f8",
   "positions.csv": "51d3607ba040"
  }
 }
