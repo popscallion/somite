@@ -4,8 +4,9 @@ Somite is a modified version of **Delta Omega** by unspecworks (https://github.c
 licensed under the CERN Open Hardware Licence Version 2 – Weakly Reciprocal (CERN-OHL-W-2.0). This repository keeps
 Delta Omega's history up to commit `ddba616` (2025-12-05) and its license ([`LICENSE.md`](LICENSE.md)).
 
-Somite's complete source is at https://github.com/popscallion/somite. A board or keyboard made from it and handed on should come with
-that address, or with a copy of the source (section 4 of the license).
+The source of Somite's board is at https://github.com/popscallion/somite. A board made from it and handed on must come with that
+address, or with a copy of the source (section 4 of the license). The case and the keymap are not finished, so the complete source of
+a finished keyboard is not there yet.
 
 ## What comes from Delta Omega
 

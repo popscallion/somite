@@ -13,17 +13,18 @@ A thin wireless 36-key split keyboard with ultra-low-profile switches. Its desig
 ## Design
 
 - 36 keys: 3×5 plus three thumb keys a side, under the index and inner columns and one column further in, with no
-  splay. Keys sit 17 mm apart both ways, for keycaps up to 16.5 mm square (Kailh's own, or mikefive's printed ones; Delta
-  Omega's, 17.5 mm wide, don't fit).
+  splay. Keys sit 17 mm apart both ways, for keycaps up to 16.5 mm square: by size, Kailh's own and those of
+  [mikefive](https://github.com/mikeholscher/zmk-config-mikefive); Delta Omega's, 17.5 mm wide, don't fit.
 - Switches: Kailh PG1316S or Cherry MX ULP; one footprint takes either.
 - Column stagger: mikecinq's. The board's placement and wiring are drawn for it by rule.
 - The controller (Seeed XIAO nRF52840) and the battery sit in a tower beside the thumb keys, USB-C at the back.
 - No power switch: a magnetic (Hall-effect) sensor puts each half to sleep when the halves are stacked together and
-  wakes it when they are pulled apart (ZMK soft-off; the board is made for it, the firmware here doesn't set it up yet).
+  wakes it when they are pulled apart (ZMK soft-off). The board is made for it; it hasn't been tried on hardware, and the
+  firmware here doesn't set it up yet. The sensor answers either pole of a magnet, so both halves take the same part.
 - Each key's diode is its own SOD-123 part, so the board can be factory-assembled.
 - A 2.5 mm hole beside the inboard thumb key takes one of the case's M2 screws up through the board, so that corner is
   held down too. The case script here (`case/somite_case.py`) screws beside the board only and leaves it empty.
-- Battery: a protected 301230 cell (about 110 mAh).
+- Battery: a small protected lithium cell in a space 13.5 by 37 mm on the board. Which one isn't settled.
 
 
 ## Origins
@@ -118,7 +119,7 @@ generator keeps the module's last 4.5 mm, between its two rows of edge pads, fre
 layers, which runs 1.9 mm past the module's end as well and which KiCad's design check enforces. The tracks that must pass that end (the battery's, and the two from the
 inboard thumb key) run along or outside the pad rows, and the generator refuses any track it draws inside it. Seeed gives no keep-out for the module, so both are
 estimates. Parts placed side by side by rule keep their courtyards apart: the sensor's pull-up sits with its
-courtyard 0.1 mm below the sensor's.
+courtyard 0.2 mm below the sensor's.
 
 Some of the parts are soldered by hand after the board house has fitted the others, and the board leaves room for that and for
 the makers' tolerances. The generator refuses a part of the sensor's within 1.2 mm of one of the controller's or the battery's
@@ -143,7 +144,7 @@ Each script checks its own checks against faults planted on purpose:
 
 Each board half's order files (the Gerbers, the drill files for plated and unplated holes, the parts list and the parts'
 positions, made from its generated board) are frozen by hash in `pcb/order/<board>-<half>/manifest.json`, so a change to
-what would be manufactured shows as a change there.
+what would be manufactured shows as a change there. The files themselves, and the script that exports them, aren't here.
 
 [`case/board_geometry.py`](./case/board_geometry.py) exports what the case is built around from a generated board, and
 records where it came from: this repository's commit, whether the generator, firmware or case files had changes not
@@ -157,7 +158,8 @@ yet committed, and the board file's hash.
   [ZMK config](https://github.com/unspecworks/zmk-delta-omega),
   [Delta ULP keycap](https://github.com/unspecworks/delta-ulp-keycap) and [build video](https://youtu.be/UktrqN3MlLI)
 - [GEIGEIGEIST/TOTEM](https://github.com/GEIGEIGEIST/TOTEM)
-- [mikeholscher/zmk-config-mikecinq](https://github.com/mikeholscher/zmk-config-mikecinq)
+- [mikeholscher/zmk-config-mikecinq](https://github.com/mikeholscher/zmk-config-mikecinq) and
+  [mikeholscher/zmk-config-mikefive](https://github.com/mikeholscher/zmk-config-mikefive)
 - [snsten/Klein](https://github.com/snsten/Klein)
 - [pashutk/Cherry_MX_ULP](https://github.com/pashutk/Cherry_MX_ULP)
 - [zmk-rgbled-widget](https://github.com/caksoylar/zmk-rgbled-widget)
