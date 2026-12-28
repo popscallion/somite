@@ -10,7 +10,7 @@ countersinks are on the outside only, so a left plate turned over has them on th
 
 The plate lies under the keyboard's board in the same place and seen the same way, from above, so the outside, where the screws go in, is
 the file's bottom. A board file can't say what a countersink is, and board houses ask for it in words and a picture: a circle as
-wide as each countersink and a line of text stand on User.Drawings, turned to be read from below.
+wide as each countersink stand on User.Drawings with which half it is, the side and the sizes, turned to be read from below.
 """
 import json, math, os, sys
 import pcbnew
@@ -29,6 +29,7 @@ def V(x, y): return pcbnew.VECTOR2I(MM(x), MM(y))
 def shape(half, path=None):
     """plate.json's numbers for a half: the right's x turned over."""
     s = json.load(open(path or os.path.join(HERE, 'plate.json')))
+    s['half'] = half
     if half == 'left': return s
     t = lambda r: [[-x, y] for x, y in r]
     return {**s, 'outline': t(s['outline']), 'windows': [t(r) for r in s['windows']], 'holes': t(s['holes'])}
@@ -68,9 +69,10 @@ def draw(s, out):
         b.Add(f)
         c = pcbnew.PCB_SHAPE(b, pcbnew.SHAPE_T_CIRCLE); c.SetCenter(V(x, y)); c.SetEnd(V(x + s['head'] / 2, y)); c.SetLayer(pcbnew.Dwgs_User); c.SetWidth(MM(0.15)); b.Add(c)
     xs, ys = [q[0] for q in s['outline']], [q[1] for q in s['outline']]
+    q = pcbnew.PCB_TEXT(b); q.SetText(f'{s["half"].upper()} HALF'); q.SetPosition(V((min(xs) + max(xs)) / 2, min(ys) + 9)); q.SetLayer(pcbnew.Dwgs_User); q.SetTextSize(V(6, 6)); q.SetTextThickness(MM(0.8)); q.SetMirrored(True); b.Add(q)
     words = ('SEEN FROM BELOW: THE COUNTERSINKS ARE ON THIS SIDE', f'{len(s["holes"])} countersinks, {s["head"]:g} mm across at the face, {s["angle"]:g} degrees', f'on {s["hole"]:g} mm holes, not plated', f'Board {s["thickness"]:.1f} mm thick, no copper')
     for k, t in enumerate(words):
-        q = pcbnew.PCB_TEXT(b); q.SetText(t); q.SetPosition(V((min(xs) + max(xs)) / 2, min(ys) + 15 + 5 * k)); q.SetLayer(pcbnew.Dwgs_User); q.SetTextSize(V(2, 2)); q.SetTextThickness(MM(0.25)); q.SetMirrored(True); b.Add(q)
+        q = pcbnew.PCB_TEXT(b); q.SetText(t); q.SetPosition(V((min(xs) + max(xs)) / 2, min(ys) + 18 + 5 * k)); q.SetLayer(pcbnew.Dwgs_User); q.SetTextSize(V(2, 2)); q.SetTextThickness(MM(0.25)); q.SetMirrored(True); b.Add(q)
     fixed_ids(b); pcbnew.SaveBoard(out, b)
 
 

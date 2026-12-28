@@ -4,8 +4,8 @@ A thin wireless 36-key split keyboard with ultra-low-profile switches. Its desig
 [Delta Omega](https://github.com/unspecworks/delta-omega) by unspecworks: see [Origins](#origins).
 
 > [!WARNING]
-> Somite is a work in progress and has not been built or ordered yet. The board is generated and checked; the case
-> has not been redesigned. Do not build from this repository yet. The case script in `case/` is an early draft that doesn't fit
+> Somite is a work in progress and has not been built or ordered yet. The boards and their bottom plates are generated and
+> checked; the case they fit isn't here yet. Do not build from this repository yet. The case script in `case/` is an early draft that doesn't fit
 > this board: its magnets don't meet the sleep sensor, its deck touches the USB-C port, its cover rests on solder joints, and
 > it is too low for keycaps other than flat ones.
 
@@ -129,8 +129,9 @@ comes within 0.2 mm of a pad too, where the pad's solder would run down it. The 
 the maker's named in the parts table is, others' go to 1.35.
 
 The switches' contacts are soldered from below, at half-holes on the edge of a slot. There each has 0.5 mm of copper round its hole,
-0.2 where the two face each other, less in all than on the top, so solder has less room to spread under the board. It can still stand up: feed little
-wire, since more makes a taller lump. No board with these contacts has been soldered yet.
+0.2 where the two face each other, less in all than on the top, so solder has less room to spread under the board. Solder has to fill the half-hole and end
+flush with the board, since the [bottom plate](#the-bottom-plate) lies on it: too little is a poor joint, and what stands out comes off with solder wick. No board
+with these contacts has been soldered yet.
 
 The board has no reset button. Reset and the bootloader are to come from the keymap, which isn't here yet (`firmware/` holds the
 key matrix and the pins). The module's own reset button and its charge light sit on its top beside the USB-C port, so a case whose
@@ -161,10 +162,10 @@ Each half is closed from below by a plate: a circuit board 1.0 mm thick with no 
 "$KICAD_PY" generator/plate.py --selftest           # a board too thin for its countersinks and a hole at the edge are refused
 ```
 
-Its shape, in [`generator/plate.json`](./generator/plate.json), is the case's: it lies in the case's recess, on the keyboard's board. It is
-flat, with no pockets, so the switches' and the controller's solder joints have to be flush with the underside of the board. The two
+Its shape, in [`generator/plate.json`](./generator/plate.json), is that of a case that isn't here yet (the early draft in `case/` is another): it is to lie in that case's
+recess, on the keyboard's board. It is flat, with no pockets, so the switches' and the controller's solder joints have to be flush with the underside of the board. The two
 halves' outlines are mirror images, but each half needs its own plate: the countersinks are on the outside only, so one turned over
-would have them inside. A board file can't carry a countersink, so the file draws them on User.Drawings with their sizes and the side, to be
+would have them inside. A board file can't carry a countersink, so the file draws them on User.Drawings with which half it is, their sizes and the side, to be
 sent along as a picture. No plate has been made yet.
 
 [`case/board_geometry.py`](./case/board_geometry.py) exports what the case is built around from a generated board, and
