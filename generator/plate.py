@@ -16,6 +16,8 @@ import json, math, os, sys
 import pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from somite_gen import fixed_ids          # noqa: E402  (the same file on every run, as the boards)
 MM = pcbnew.FromMM
 LEFT_UNDER = 0.2      # mm of board under a countersink: a board house asks for more than this
 RIM = 0.5             # mm from a countersink's rim to the plate's edge or window, at least
@@ -69,7 +71,7 @@ def draw(s, out):
     words = ('SEEN FROM BELOW: THE COUNTERSINKS ARE ON THIS SIDE', f'{len(s["holes"])} countersinks, {s["head"]:g} mm across at the face, {s["angle"]:g} degrees', f'on {s["hole"]:g} mm holes, not plated', f'Board {s["thickness"]:.1f} mm thick, no copper')
     for k, t in enumerate(words):
         q = pcbnew.PCB_TEXT(b); q.SetText(t); q.SetPosition(V((min(xs) + max(xs)) / 2, min(ys) + 15 + 5 * k)); q.SetLayer(pcbnew.Dwgs_User); q.SetTextSize(V(2, 2)); q.SetTextThickness(MM(0.25)); q.SetMirrored(True); b.Add(q)
-    pcbnew.SaveBoard(out, b)
+    fixed_ids(b); pcbnew.SaveBoard(out, b)
 
 
 def selftest():
@@ -83,6 +85,8 @@ def selftest():
         try: draw({**s, 'thickness': 0.8}, os.path.join(td, 'x.kicad_pcb')); why = ''
         except SystemExit as e: why = str(e)
         res['plate: and no file is written for it'] = 'left under' in why and not os.path.exists(os.path.join(td, 'x.kicad_pcb'))
+        f, g = os.path.join(td, 'one.kicad_pcb'), os.path.join(td, 'two.kicad_pcb'); draw(s, f); draw(s, g)
+        res['plate: drawn twice, the same file'] = open(f).read() == open(g).read()
         got = []
         for half in ('left', 'right'):
             f = os.path.join(td, half + '.kicad_pcb'); draw(shape(half), f); b = pcbnew.LoadBoard(f); e = pcbnew.SHAPE_POLY_SET(); b.GetBoardPolygonOutlines(e, False)
