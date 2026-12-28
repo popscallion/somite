@@ -128,8 +128,8 @@ comes within 0.2 mm of a pad too, where the pad's solder would run down it. The 
 0.2 mm over the pegs, Kailh's and Cherry's. The diode lies in a hollow 1.2 mm high under its switch, so it must be no taller than 1.15 mm:
 the maker's named in the parts table is, others' go to 1.35.
 
-The switches' contacts are soldered from below, at half-holes on the edge of a slot. There each has 0.5 mm of copper behind its hole
-and 0.2 to 0.4 beside it, less than on the top, so solder has less room to spread under the board. It can still stand up: feed little
+The switches' contacts are soldered from below, at half-holes on the edge of a slot. There each has 0.5 mm of copper round its hole,
+0.2 where the two face each other, less than on the top, so solder has less room to spread under the board. It can still stand up: feed little
 wire, since more makes a taller lump. No board with these contacts has been soldered yet.
 
 The board has no reset button. Reset and the bootloader are to come from the keymap, which isn't here yet (`firmware/` holds the

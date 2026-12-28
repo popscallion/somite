@@ -37,9 +37,11 @@ COLS = ['pinky', 'ring', 'middle', 'index', 'inner']
 def V(x, y): return pcbnew.VECTOR2I(MM(x), MM(y))
 
 def reach(pd):
-    """The upright rectangle round a pad's copper on the top: how far it reaches to each side, whatever steps its edge takes."""
-    t = pcbnew.SHAPE_POLY_SET(); pd.TransformShapeToPolygon(t, pcbnew.F_Cu, 0, 1000, pcbnew.ERROR_INSIDE); b = t.BBox(); r = pcbnew.SHAPE_POLY_SET(); r.NewOutline()
-    for x, y in ((b.GetLeft(), b.GetTop()), (b.GetRight(), b.GetTop()), (b.GetRight(), b.GetBottom()), (b.GetLeft(), b.GetBottom())): r.Append(x, y)
+    """Where a switch contact's copper may go on the underside: anywhere on its own side of the line its top's copper keeps toward the other contact."""
+    t = pcbnew.SHAPE_POLY_SET(); pd.TransformShapeToPolygon(t, pcbnew.F_Cu, 0, 1000, pcbnew.ERROR_INSIDE); b = t.BBox(); q = pd.GetPosition(); far = MM(5)
+    mate = next(p.GetPosition() for p in pd.GetParentFootprint().Pads() if {p.GetNumber(), pd.GetNumber()} == {'1', '2'} and p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH)
+    x0, x1 = (q.x - far, b.GetRight()) if mate.x > q.x else (b.GetLeft(), q.x + far); r = pcbnew.SHAPE_POLY_SET(); r.NewOutline()
+    for x, y in ((x0, q.y - far), (x1, q.y - far), (x1, q.y + far), (x0, q.y + far)): r.Append(x, y)
     return r
 
 
@@ -158,11 +160,12 @@ class Gen:
         d = self.place(d, f'D{i}', x + 0.5, y - 2.65)
         for pd in d.Pads(): pd.SetNet(self.net(row if pd.GetNumber() == '1' else mid))   # pad 1 = cathode = row
         X = lambda dx, dy: (x + dx, y + dy)
-        # per-key template, from Delta Omega's key wiring
-        self.track([X(2.2, -6.8), X(0.43, -5.03), X(0.43, 1.57), X(-0.5, 2.4)], col)
-        self.track([X(-1.15, -2.65), X(-1.2, -6.8), X(-2.51, -8.11), X(-3.09, -8.11)], row)
+        # per-key template, from Delta Omega's key wiring. The column enters its contact from behind, clear of the rib that
+        # the contact's own step clears
+        self.track([X(2.2, -6.8), X(0.43, -5.03), X(0.43, -0.2), X(-0.5, 0.73), X(-0.5, 2.4)], col)
+        self.track([X(-1.2, -2.65), X(-1.2, -6.8), X(-2.51, -8.11), X(-3.09, -8.11)], row)
         self.via(*X(-3.09, -8.11), row)
-        self.track([X(-0.5 + 2.3, 2.4), X(1.8, 0.07), X(2.15, -0.33), X(2.15, -2.65)], mid)
+        self.track([X(2.15, 1.4), X(2.15, -2.65)], mid)
         # board area for this key: the whole key cell between neighbours; at the outer edges, copper + 0.55 mm
         # (the stock rule is 0.5 mm copper-to-edge). Top: the row via reaches y - 8.41. The switch is not mirrored on the
         # right half, so there its copper still reaches 7.475 mm to its left and 7.4 mm to its right.
@@ -195,8 +198,9 @@ class Gen:
         pd.SetProperty(pcbnew.PAD_PROP_CASTELLATED)
 
     # That is their shape on the top. On the underside, where the iron and the wire are, the copper is the half-hole and
-    # RING_BELOW round it, or as far as the top's shape reaches to each side, so that solder has less room to spread under
-    # the board. The step in pad 1 clears a rib under the switch, so it is on the top alone. The copper has this shape, not the solder mask alone: a mask opening smaller than its pad is one a board house may widen.
+    # RING_BELOW round it, so that solder has less room to spread under the board; toward each other the two stop where they do
+    # on the top. Nothing else of the top's shape is needed there: its step in pad 1 clears a rib under the switch. The copper
+    # has this shape, not the solder mask alone: a mask opening smaller than its pad is one a board house may widen.
     RING_BELOW = 0.5
     def ring_below(self, pd):
         q, r = pd.GetPosition(), pd.GetDrillSize().x / 2 + MM(self.RING_BELOW)
@@ -232,10 +236,10 @@ class Gen:
         for (c, r, x, y) in keys: bycol.setdefault(c, []).append((r, x, y))
         for c, ks in bycol.items():
             ks.sort()
-            for (r0, x0, y0), (r1, x1, y1) in zip(ks, ks[1:]):
+            for i, ((r0, x0, y0), (r1, x1, y1)) in enumerate(zip(ks, ks[1:])):
                 net = f'C{c+1}'
                 # test pad to test pad, up the right side of the upper key (clear of its pin slot), as stock does
-                self.track([(x1 + 2.2, y1 - 6.8), (x1 + 4.2, y1 - 6.8), (x0 + 4.2, y0 - 6.8), (x0 + 2.2, y0 - 6.8)], net)
+                self.track([(x1 + 2.2, y1 - 6.8), (x1 + 4.2, y1 - 6.8), (x0 + 4.2, y0 - 6.8)] + [(x0 + 2.2, y0 - 6.8)] * (i == 0), net)   # (each key's own stub once)
 
     def wire_rows(self, keys):
         byrow = {}
@@ -502,6 +506,7 @@ class Gen:
         ux, uy = cx, top + 10.9
         tp = pcbnew.FootprintLoad(os.path.join(KLIB, 'TestPoint.pretty'), 'TestPoint_Pad_D1.0mm')
         tp = self.place(tp, 'TP1', ux + 0.6, uy - 7.2); tp.SetLayerAndFlip(pcbnew.B_Cu)
+        tp.Reference().Move(V(2.2, 0))                                   # clear of the left half's via and the right half's link
         for pd in tp.Pads(): pd.SetNet(self.net('GND'))
         self.tp = (ux + 0.6, uy - 7.2)
         # magnetic sensor (omnipolar Hall switch, SOT-23) and its 0.1 uF capacitor. A magnet in the other half trips it
@@ -517,6 +522,7 @@ class Gen:
         g = hx - 3.0
         h = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Package_TO_SOT_SMD.pretty'), 'SOT-23'), 'U2', hx, hy)
         for pd in h.Pads(): pd.SetNet(self.net({'1': '3V3', '2': 'HALL', '3': 'GND'}[pd.GetNumber()]))
+        if self.s > 0: h.Reference().SetPosition(V(hx + 2.45, hy)); h.Reference().SetTextAngleDegrees(90)     # its label beside it: above it, the board's edge cuts it off
         c = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Capacitor_SMD.pretty'), 'C_0603_1608Metric'), 'C1',
                        hx - self.s * 3.0, hy, 90 * self.s)               # (its 3V3 end toward the front on the left, the back on the right)
         for pd in c.Pads(): pd.SetNet(self.net('3V3' if pd.GetNumber() == '1' else 'GND'))
@@ -530,7 +536,8 @@ class Gen:
         rp.Reference().SetPosition(V(g + 1.5, ry + 1.2))     # label below, clear of the sensor's outline
         pad = lambda fp, n: next(p.GetPosition() for p in fp.Pads() if p.GetNumber() == n)
         P = lambda v: (pcbnew.ToMM(v.x), pcbnew.ToMM(v.y))
-        self.track([P(pad(rp, '2')), P(pad(h, '2'))], 'HALL')
+        (r2x, r2y), (s2x, s2y) = P(pad(rp, '2')), P(pad(h, '2'))
+        self.track([(r2x, r2y), (r2x, s2y + abs(r2x - s2x)), (s2x, s2y)], 'HALL')
         # the capacitor's loop, short and fixed. Left: the sensor's supply pad down the gap between the two parts to the
         # capacitor's 3V3 pad, which the pull-up's hangs on (a supply link led out between the capacitor's pads would neck below
         # the 0.15 mm minimum width); its ground goes by the top layer with the controller's (wire_left_rest). Right: the supply
@@ -539,7 +546,7 @@ class Gen:
         (s3x, s3y), (c2x, c2y) = P(pad(h, '3')), P(pad(c, '2'))
         gap = [(s1x, s1y), (hx - 1.9, s1y), (hx - 2.1, s1y + 0.2)]
         if self.s > 0:
-            self.track([(r1x, r1y), (c1x, c1y)], '3V3')
+            self.track([(r1x, r1y), (r1x, c1y + abs(r1x - c1x)), (c1x, c1y)], '3V3')
             self.track(gap + [(hx - 2.1, c1y), (c1x, c1y)], '3V3')
         else:
             self.track(gap + [(hx - 2.1, r1y), (r1x, r1y)], '3V3')
@@ -620,11 +627,8 @@ class Gen:
         paths = []
         for k in range(4):
             x, y = s * k * px, ys[k]
-            if k < 3:   # bottom of the column: extend its run past the pin slot, then drop to the bus
-                self.track([(x + 4.2, y - 6.8), (x + 4.41, y - 6.59), (x + 4.41, y + L[k])], f'C{k+1}')
-                start = (x + 4.41, y + L[k])
-            else:       # the index column already runs down to its thumb key: the via sits on that run
-                start = (x + 4.2, y + L[k])
+            if k < 3: self.track([(x + 4.2, y - 6.8), (x + 4.2, y + L[k])], f'C{k+1}')     # bottom of the column: on down past the pin slot to the bus
+            start = (x + 4.2, y + L[k])                                # (the index column already runs down to its thumb key: the via sits on that run)
             self.via(*start, f'C{k+1}'); paths.append([start])
         for g in range(4):                                            # boundary between column g and g + 1
             y0, y1, x0, x1 = ys[g], ys[g + 1], s * g * px, s * (g + 1) * px
@@ -677,7 +681,7 @@ class Gen:
         def far(net, n, path, py_=None):
             py_ = pxy(n)[1] if py_ is None else py_
             self.track(path + [(fx, py_)], net, pcbnew.B_Cu)
-            self.via(fx, py_, net); self.track([(fx, py_), pxy(n)], net)
+            self.via(fx, py_, net); self.track([(fx, py_), (pxy(n)[0], py_)], net)            # (level, into the pad at the via's own height)
         # C1-C4 -> pads 4-1. Corridor lanes 0.45 mm apart, from 2.95 mm below the controller's centre (C1, highest)
         # to 4.3 mm; R1's lane above them at 2.3 (0.6 mm under the window), C6's below at 5.08 (pad 6's height).
         # Far side: C1 climbs nearest the vias, 0.65 mm clear of R1's, the others 0.45 mm further out each; the
@@ -1185,10 +1189,10 @@ def thin_rings(b, least=0.18):
     return out
 
 
-CONTACT_LEAST = 2.7             # mm2, a contact's copper from below with its whole hole: 3.1 and 2.8 as drawn
+CONTACT_LEAST = 2.7             # mm2, a contact's copper from below with its whole hole: 3.3 as drawn
 def contacts_below(b, ring=0.5):
-    """What is wrong with the switches' contacts: on the underside the copper of each is its hole and `ring` round it, or as far as the top's
-    shape reaches to each side (`reach`), by area, and no less than CONTACT_LEAST with the hole; the solder mask opens over all of it on both sides. ['SW3 pad 1: its copper below is 0.40 mm2 off']"""
+    """What is wrong with the switches' contacts: on the underside the copper of each is its hole and `ring` round it, kept from
+    the other contact as on the top (`reach`), by area, and no less than CONTACT_LEAST with the hole; the solder mask opens over all of it on both sides. ['SW3 pad 1: its copper below is 0.40 mm2 off']"""
     out, n = [], 0
     def shape(p, ly, grow=0):
         s = pcbnew.SHAPE_POLY_SET(); p.TransformShapeToPolygon(s, ly, grow, 1000, pcbnew.ERROR_INSIDE); return s
