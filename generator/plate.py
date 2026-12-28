@@ -10,7 +10,7 @@ countersinks are on the outside only, so a left plate turned over has them on th
 
 The plate lies under the keyboard's board in the same place and seen the same way, from above, so the outside, where the screws go in, is
 the file's bottom. A board file can't say what a countersink is, and board houses ask for it in words and a picture: a circle as
-wide as each countersink stand on User.Drawings with which half it is, the side and the sizes, turned to be read from below.
+wide as each countersink stands on User.Drawings with which half it is, the side and the sizes, turned to be read from below.
 """
 import json, math, os, sys
 import pcbnew
