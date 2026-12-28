@@ -14,7 +14,7 @@ These parts of Somite are Delta Omega's, by unspecworks, under CERN-OHL-W-2.0:
 
 - The footprints in [`generator/footprints/somite.pretty`](generator/footprints/somite.pretty): the key switch, the
   Seeed XIAO nRF52840 controller and the battery pads, kept as they were on Delta Omega's left board
-  (rev 4, hand-solder). The generator removes the switch's diode pads, enlarges its contact pads and locating holes and the
+  (rev 4, hand-solder). The generator removes the switch's diode pads, enlarges its contact pads (less on the underside) and locating holes and the
   copper round the controller's plated holes, and spreads the battery pads apart as it places them.
 - The board's design settings ([`generator/board-settings.kicad_pcb`](generator/board-settings.kicad_pcb)): two copper
   layers, the stackup and the solder-mask expansion.
@@ -71,6 +71,7 @@ One of those footprints is linked to an MIT-licensed project; its notice is unde
 | 2026-12-25 | Generator: the keys 17 mm apart across as well as down (18 before), for keycaps 16.5 mm square (17.5 by 16.5 before, Delta Omega's own cap, which no longer fits), so each half's board is 4.5 mm narrower. The rows step between columns on one line instead of three, which had come within 0.1 mm of a switch's locating hole at this spacing, and the left half's magnetic sensor stands 3.2 mm from the keycap opening beside it (3.5 before). A 2.2 mm hole for an M2 case screw goes through the bare corner beside the inboard thumb key. `case/board_geometry.py` exports it with the places solder stands below the board, and the case scripts take the keycap's size from the board; `case/somite_case.py` doesn't use the hole. On the right half the inboard thumb key's column link is placed from its row link, 1.2 mm from it whatever the spacing, and the generator refuses a board with a link nearer than 0.2 mm to other copper. |
 | 2026-12-26 | Generator: room for hand soldering and for the makers' tolerances. The holes for the switches' pegs are larger (1.1 mm for 1.05, 1.3 for 1.2, the slot 1.4 by 1.98 for 1.2 by 1.8, the frame's pad behind it 0.11 shorter), and so is the copper round five of the controller's plated holes (0.2 or 0.28 mm for 0.1). On the right half the sensor's capacitor moves to the sensor's far side, away from the controller's 5 V pad. On the left half the sensor's supply and output cross under the module's USB port on the bottom layer, no longer under its grounded legs. The copper keep-out at the antenna runs 1.9 mm past the module's end, and the right half's thumb row goes round it. The screw hole is 2.5 mm, was 2.2. The generator refuses a part too near a hand-soldered pad, a ring under 0.18 mm and a via at a pad's edge. |
 | 2026-12-26 | Parts list: the key switch is Kailh's CPG1316S01D02-01, the light spring (35 gf at its peak), in place of CPG1316S01D02 (60 gf). The footprint and the board are the same |
+| 2026-12-28 | Generator: on the underside the copper of each switch contact is its half-hole and 0.5 mm round it, or as far as the pad goes on the top, no longer the whole of the top's shape, so solder spreads less under the board. The top side and the holes are unchanged. |
 
 ## Third-party notices
 

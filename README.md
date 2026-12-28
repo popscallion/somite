@@ -128,6 +128,10 @@ comes within 0.2 mm of a pad too, where the pad's solder would run down it. The 
 0.2 mm over the pegs, Kailh's and Cherry's. The diode lies in a hollow 1.2 mm high under its switch, so it must be no taller than 1.15 mm:
 the maker's named in the parts table is, others' go to 1.35.
 
+The switches' contacts are soldered from below, at half-holes on the edge of a slot. There each has 0.5 mm of copper behind its hole
+and 0.2 to 0.4 beside it, less than on the top, so solder has less room to spread under the board. It can still stand up: feed little
+wire, since more makes a taller lump. No board with these contacts has been soldered yet.
+
 The board has no reset button. Reset and the bootloader are to come from the keymap, which isn't here yet (`firmware/` holds the
 key matrix and the pins). The module's own reset button and its charge light sit on its top beside the USB-C port, so a case whose
 opening for the port is open above leaves them in reach of a pin. The other way in is
@@ -138,7 +142,7 @@ for the bootloader.
 Each script checks its own checks against faults planted on purpose:
 
 ```sh
-"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins, rounding, outside corners and folds, the identifiers, the keep-out, placing beside, a link left open or too near another refused, room round hand-soldered pads, thin copper rings, a layout the rules don't fit refused, the parts table
+"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins, rounding, outside corners and folds, the identifiers, the keep-out, placing beside, a link left open or too near another refused, room round hand-soldered pads, thin copper rings, the switches' contacts from below, a layout the rules don't fit refused, the parts table
 "$KICAD_PY" generator/check_wiring.py --selftest    # a diode turned round, two rows swapped and the tweezers pad moved off are found
 ```
 

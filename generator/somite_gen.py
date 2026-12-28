@@ -14,7 +14,7 @@ The right half is the left half's layout mirrored, but no part is: a switch fits
 and the controller stays on top with its USB port at the back. So on the right half the controller's D0-D6 pads face
 away from the keys, toward the board edge, and the wiring that reaches them is drawn by its own rules.
 """
-import json, os, shutil, sys, uuid
+import json, math, os, shutil, sys, uuid
 import pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +35,13 @@ SCREW_HOLE, SCREW_WEB = 2.5, 1.0          # mm: the hole an M2 screw goes up thr
 COLS = ['pinky', 'ring', 'middle', 'index', 'inner']
 
 def V(x, y): return pcbnew.VECTOR2I(MM(x), MM(y))
+
+def reach(pd):
+    """The upright rectangle round a pad's copper on the top: how far it reaches to each side, whatever steps its edge takes."""
+    t = pcbnew.SHAPE_POLY_SET(); pd.TransformShapeToPolygon(t, pcbnew.F_Cu, 0, 1000, pcbnew.ERROR_INSIDE); b = t.BBox(); r = pcbnew.SHAPE_POLY_SET(); r.NewOutline()
+    for x, y in ((b.GetLeft(), b.GetTop()), (b.GetRight(), b.GetTop()), (b.GetRight(), b.GetBottom()), (b.GetLeft(), b.GetBottom())): r.Append(x, y)
+    return r
+
 
 class Gen:
     def __init__(self, preset, out, half='left'):
@@ -145,7 +152,7 @@ class Gen:
             if n == '1': pd.SetNet(self.net(col))
             elif n == '2': pd.SetNet(self.net(mid))
             elif n == '4': pd.SetNet(self.net(row))
-            if n in ('1', '2') and pd.GetAttribute() == pcbnew.PAD_ATTRIB_PTH: self.contact_pad(pd)
+            if n in ('1', '2') and pd.GetAttribute() == pcbnew.PAD_ATTRIB_PTH: self.contact_pad(pd); self.ring_below(pd)
             if pd.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH: self.locating_hole(pd)
         d = pcbnew.FootprintLoad(os.path.join(KLIB, 'Diode_SMD.pretty'), 'D_SOD-123')
         d = self.place(d, f'D{i}', x + 0.5, y - 2.65)
@@ -170,7 +177,7 @@ class Gen:
                 x + (7.4 + self.EDGE if c == rgt else self.px / 2), y + self.py / 2)
 
     # The switch's two contacts are soldered from below against half-holes on the edge of its slot. Delta Omega's pads
-    # leave a 0.1 mm ring; these grow away from the slot to give the iron more copper, holes unmoved. Measured against
+    # leave a 0.1 mm ring; these grow away from the slot to give the joint more copper, holes unmoved. Measured against
     # both switches' 3D models (Kailh PG1316S, Cherry MX ULP): pad 1 grows left, and narrows above its hole to clear a
     # plastic rib under the Kailh housing; both stop 0.9 mm from the centre line, where the Kailh housing sits on the
     # board. Rings 0.19 mm or more, 0.81 mm between the pads. Corners relative to the switch centre (y down).
@@ -186,6 +193,22 @@ class Gen:
         pd.DeletePrimitivesList(pcbnew.F_Cu)
         pd.AddPrimitivePoly(pcbnew.F_Cu, poly, 0, True)
         pd.SetProperty(pcbnew.PAD_PROP_CASTELLATED)
+
+    # That is their shape on the top. On the underside, where the iron and the wire are, the copper is the half-hole and
+    # RING_BELOW round it, or as far as the top's shape reaches to each side, so that solder has less room to spread under
+    # the board. The step in pad 1 clears a rib under the switch, so it is on the top alone. The copper has this shape, not the solder mask alone: a mask opening smaller than its pad is one a board house may widen.
+    RING_BELOW = 0.5
+    def ring_below(self, pd):
+        q, r = pd.GetPosition(), pd.GetDrillSize().x / 2 + MM(self.RING_BELOW)
+        top, ring = reach(pd), pcbnew.SHAPE_POLY_SET(); ring.NewOutline()
+        for i in range(180): ring.Append(round(q.x + r * math.cos(math.radians(2 * i))), round(q.y + r * math.sin(math.radians(2 * i))))
+        ring.BooleanIntersection(top); ring.Move(pcbnew.VECTOR2I(-q.x, -q.y)); o = ring.COutline(0)
+        pd.Padstack().SetMode(pcbnew.PADSTACK.MODE_FRONT_INNER_BACK)
+        pd.SetShape(pcbnew.B_Cu, pcbnew.PAD_SHAPE_CUSTOM)
+        pd.SetAnchorPadShape(pcbnew.B_Cu, pcbnew.PAD_SHAPE_CIRCLE)
+        pd.SetSize(pcbnew.B_Cu, pcbnew.VECTOR2I(MM(1.2), MM(1.2)))
+        pd.DeletePrimitivesList(pcbnew.B_Cu)
+        pd.AddPrimitivePoly(pcbnew.B_Cu, pcbnew.VECTOR_VECTOR2I([pcbnew.VECTOR2I(o.CPoint(i)) for i in range(o.PointCount())]), 0, True)
 
     # The holes the switches' pegs drop into. Kailh's sheet asks for 1.20 and 1.00 mm, no smaller; the board house may make a
     # round unplated hole 0.08 smaller than drawn and a slot 0.2 (JLCPCB's capability page, read 2026-12-26), so Delta
@@ -1162,6 +1185,28 @@ def thin_rings(b, least=0.18):
     return out
 
 
+CONTACT_LEAST = 2.7             # mm2, a contact's copper from below with its whole hole: 3.1 and 2.8 as drawn
+def contacts_below(b, ring=0.5):
+    """What is wrong with the switches' contacts: on the underside the copper of each is its hole and `ring` round it, or as far as the top's
+    shape reaches to each side (`reach`), by area, and no less than CONTACT_LEAST with the hole; the solder mask opens over all of it on both sides. ['SW3 pad 1: its copper below is 0.40 mm2 off']"""
+    out, n = [], 0
+    def shape(p, ly, grow=0):
+        s = pcbnew.SHAPE_POLY_SET(); p.TransformShapeToPolygon(s, ly, grow, 1000, pcbnew.ERROR_INSIDE); return s
+    off = lambda a, c: sum(x.Area() for x in (minus(a, c), minus(c, a))) / 1e12
+    def minus(a, c): s = pcbnew.SHAPE_POLY_SET(a); s.BooleanSubtract(c); return s
+    for f in b.GetFootprints():
+        for p in f.Pads():
+            if not f.GetReference().startswith('SW') or p.GetAttribute() != pcbnew.PAD_ATTRIB_PTH or p.GetNumber() not in ('1', '2'): continue
+            n += 1; q, r = p.GetPosition(), p.GetDrillSize().x / 2 + MM(ring); want = pcbnew.SHAPE_POLY_SET(); want.NewOutline(); k = f'{f.GetReference()} pad {p.GetNumber()}'
+            for i in range(360): want.Append(round(q.x + r * math.cos(math.radians(i))), round(q.y + r * math.sin(math.radians(i))))
+            want.BooleanIntersection(reach(p)); d = off(shape(p, pcbnew.B_Cu), want)
+            if d > 0.03: out.append(f'{k}: its copper below is {d:.2f} mm2 off')
+            if want.Area() / 1e12 < CONTACT_LEAST: out.append(f'{k}: {want.Area() / 1e12:.2f} mm2 of copper, too little')
+            for cu, ly in ((pcbnew.F_Cu, pcbnew.F_Mask), (pcbnew.B_Cu, pcbnew.B_Mask)):
+                if not p.IsOnLayer(ly) or p.GetSolderMaskExpansion(ly) < 0: out.append(f'{k}: covered on {pcbnew.LayerName(ly)}')
+    return out if n else ['no contact was found']
+
+
 def close_links(b, gap=LINK_GAP):
     """Every track or via nearer than `gap` to copper of another net on one of its layers, a short included: ['R4 and C6 on B.Cu near (x, y)'].
     The rules place links from different parts of the layout (the keys, the controller), so a change of the spacing can bring two together with
@@ -1437,12 +1482,25 @@ def selftest():
     res['close links: on the other layer, or of the same net, is clear'] = beside(0.0, pcbnew.F_Cu) == [] and beside(0.1, net='A') == []
     import tempfile
     with tempfile.TemporaryDirectory() as td:                    # (each half as written, so a generator that stops naming its parts, or lets links close up, fails)
-        bare = json.load(open(PARTS))['bare']; every, wide, room, pegs = [], [], [], []
+        bare = json.load(open(PARTS))['bare']; every, wide, room, pegs, below = [], [], [], [], []
         for half in ('left', 'right'):
             out = os.path.join(td, half + '.kicad_pcb'); Gen('mikecinq', out, half).run(out); bw = pcbnew.LoadBoard(out)
             every.append(all(f.HasField('Fitted') and f.GetFieldText('Fitted') in ('factory', 'hand') for f in bw.GetFootprints() if f.GetReference() not in bare)); wide.append(close_links(bw) == [])
+            below.append(contacts_below(bw) == [])
             room.append(hand_room(bw) == [] and thin_rings(bw) == [] and vias_at_pads(bw) == [])
             pegs.append(all(sorted((round(pcbnew.ToMM(p.GetDrillSize().x), 2), round(pcbnew.ToMM(p.GetDrillSize().y), 2)) for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH) == [(1.1, 1.1), (1.1, 1.1), (1.3, 1.3), (1.4, 1.98)] for f in bw.GetFootprints() if f.GetReference().startswith('SW')))
+        res['contacts: from below each is bare 0.5 round its hole, on both boards the generator writes'] = all(below)
+        def spoil(change):                                       # (one contact of the last board spoiled by itself, then put back by reading the board again)
+            bs = pcbnew.LoadBoard(out); p = next(p for f in bs.GetFootprints() if f.GetReference() == 'SW3' for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH and p.GetNumber() == '1'); change(p); return contacts_below(bs)
+        def of(points): return lambda p: (p.DeletePrimitivesList(pcbnew.B_Cu), p.SetSize(pcbnew.B_Cu, pcbnew.VECTOR2I(MM(0.2), MM(0.2))), p.AddPrimitivePoly(pcbnew.B_Cu, pcbnew.VECTOR_VECTOR2I([V(x, y) for x, y in points]), 0, True))
+        def shut(ly):
+            def f(p): q = p.GetLayerSet(); q.RemoveLayer(ly); p.SetLayerSet(q)
+            return f
+        circle = lambda r, a=0, z=360: [(r * math.cos(math.radians(i)), r * math.sin(math.radians(i))) for i in range(a, z, 4)]
+        for what, change in (('the whole pad', lambda p: p.Padstack().SetMode(pcbnew.PADSTACK.MODE_NORMAL)), ('a ring of 0.27', of(circle(0.82))), ('half a ring', of(circle(1.05, 0, 184))),
+                             ('a wedge', of([(0, 0), *circle(1.05, 250, 292)])), ('a pad too small on both sides', lambda p: (p.Padstack().SetMode(pcbnew.PADSTACK.MODE_NORMAL), p.SetShape(pcbnew.F_Cu, pcbnew.PAD_SHAPE_CIRCLE), p.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I(MM(1.3), MM(1.3))))), ('one covered from below', shut(pcbnew.B_Mask)), ('one covered on the top', shut(pcbnew.F_Mask)),
+                             ('a mask opening smaller than its pad', lambda p: p.SetLocalSolderMaskMargin(MM(-0.3)))):
+            res[f'contacts: {what} is found (planted)'] = [w.split(':')[0] for w in spoil(change)][:1] == ['SW3 pad 1']
         res['parts: every part on both boards the generator writes says what it is and who fits it'] = all(every)
         res['close links: none on either board the generator writes'] = all(wide)
         res['hand room, rings, vias at pads: none on either board the generator writes'] = all(room)
