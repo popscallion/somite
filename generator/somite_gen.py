@@ -483,6 +483,7 @@ class Gen:
             elif pd.GetNumber() == '17': pd.SetNet(self.net('L_LED_R3'))
             if pd.GetAttribute() == pcbnew.PAD_ATTRIB_PTH:
                 d = 2 * (pcbnew.FromMM(self.RING[pd.GetNumber()])) + pd.GetDrillSize().x; pd.SetSize(pcbnew.VECTOR2I(d, d))
+            if pd.GetNumber() in ('15', '17', '21'): pd.SetProperty(pcbnew.PAD_PROP_CASTELLATED)      # (each cut by the board's inner edge: half-holes, and the drill file says so)
         self.antenna = self.antenna_keepout(u)
         by0 = top + 23.95 + 0.5
         self.battery = (cx - self.BATTERY[0] / 2, by0, cx + self.BATTERY[0] / 2, by0 + self.BATTERY[1])
@@ -1002,10 +1003,12 @@ class Gen:
             f = z.GetFilledPolysList(z.GetLayer())
             for i in range(f.OutlineCount()): (F if z.GetLayer() == pcbnew.F_Cu else B).append(pcbnew.SHAPE_POLY_SET(f.UnitSet(i)))
         def small(q): r = pcbnew.SHAPE_POLY_SET(q); r.Inflate(-MM(keep), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(0.01)); return r
+        bare = pcbnew.SHAPE_POLY_SET(); h = next(f for f in self.b.GetFootprints() if f.GetReference() == 'H1').GetPosition()     # (none in the bare ring: its hole would take the solder there)
+        c = pcbnew.PCB_SHAPE(self.b, pcbnew.SHAPE_T_CIRCLE); c.SetFilled(True); c.SetCenter(h); c.SetEnd(h + pcbnew.VECTOR2I(MM(self.BARE_RING[1] + 0.4), 0)); c.SetWidth(0); c.TransformShapeToPolygon(bare, pcbnew.F_Cu, 0, 1000, pcbnew.ERROR_OUTSIDE)
         fs, bs, out = [small(q) for q in F], [small(q) for q in B], []
         for i, f in enumerate(fs):
             for j, g in enumerate(bs):
-                q = pcbnew.SHAPE_POLY_SET(f); q.BooleanIntersection(g)
+                q = pcbnew.SHAPE_POLY_SET(f); q.BooleanIntersection(g); q.BooleanSubtract(bare)
                 if q.OutlineCount() and q.Area() > 1e9: out.append((i, j, q))
         return sorted(out, key=lambda t: t[2].Area())
 
@@ -1385,6 +1388,8 @@ def ground_faults(b, antenna):
             if t.IsOnLayer(pcbnew.F_Cu) and t.GetNetname() != 'GND' and t.GetBoundingBox().Intersects(r.BBox()):
                 q = pcbnew.SHAPE_POLY_SET(); t.TransformShapeToPolygon(q, pcbnew.F_Cu, 0, 1000, pcbnew.ERROR_INSIDE); q.BooleanIntersection(r)
                 if q.Area() > 0: out.append(f'the ring at the screw hole bares {t.GetNetname() or "a pad with no net"}')
+        for t in b.GetTracks():
+            if t.Type() == pcbnew.PCB_VIA_T and r.Collide(t.GetPosition(), t.GetWidth(pcbnew.F_Cu) // 2): out.append(f'a via in the ring at the screw hole, at ({T(t.GetPosition().x):.1f}, {T(t.GetPosition().y):.1f})')
         r.BooleanIntersection(cu[pcbnew.F_Cu])                  # (the hole is 2.3 from the board's edge, so the copper stops short of a whole ring there)
         if r.Area() < 0.7 * all_: out.append(f'the ring at the screw hole: {100 * r.Area() / all_:.0f}% of it is ground copper')
     return sorted(set(out))
@@ -1730,6 +1735,8 @@ def selftest():
             res[f'ground: copper 0.6 from the battery\'s plus at {ref} is found (planted)'] = any(f'to {ref} pad' in q for q in ground_after(by_plus(ref), fill=False))
         def link_in_it(bs): t = next(t for t in bs.GetTracks() if t.Type() == pcbnew.PCB_TRACE_T and t.GetNetname() == 'R1' and t.GetLayer() == pcbnew.B_Cu and t.GetLength() > MM(3)); t.Move(pcbnew.VECTOR2I(MM(0.1), MM(0.1)))
         def hole_moved(bs): next(p for f in bs.GetFootprints() if f.GetReference() == 'SW3' for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH).Move(pcbnew.VECTOR2I(MM(0.1), 0))
+        def via_in_ring(bs): g = Gen.__new__(Gen); g.b, g.nets = bs, {}; g.net = bs.FindNet; c = ring(bs).GetCenter(); g.via(pcbnew.ToMM(c.x), pcbnew.ToMM(c.y) + 1.95, 'GND')
+        res['ground: a via in the ring is found (planted)'] = (lambda w: len(w) == 1 and w[0].startswith('a via in the ring'))(ground_after(via_in_ring, fill=False))
         for what, change, said in (('a link 0.2 from it', link_in_it, 'to another net'), ('a bare hole 0.2 from it', hole_moved, 'to a bare hole')):
             w = ground_after(change, fill=False); res[f'ground: {what} is found (planted)'] = w != [] and all(said in q for q in w)
         for what, change in (('a ring beside its hole', lambda bs: ring(bs).Move(pcbnew.VECTOR2I(MM(-0.3), 0))), ('a ring drawn thin', lambda bs: ring(bs).SetWidth(MM(0.05)))):
