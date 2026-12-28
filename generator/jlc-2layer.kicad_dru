@@ -17,6 +17,10 @@
 (rule "copper to board edge (Somite: 0.5, as Delta Omega; JLC minimum 0.2 to a routed edge)"
   (constraint edge_clearance (min 0.5mm)))
 
+(rule "ground copper to other nets (Somite: 0.3, for the hand that solders beside it; JLC minimum 0.10)"
+  (condition "A.Type == 'Zone' && A.Name == 'ground'")
+  (constraint clearance (min 0.3mm)))
+
 (rule "via size (JLC: 0.2 hole preferred, 0.45 diameter avoids extra cost; minimum 0.15 / 0.25)"
   (condition "A.Type == 'Via'")
   (constraint hole_size (min 0.2mm))
