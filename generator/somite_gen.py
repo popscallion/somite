@@ -36,11 +36,11 @@ COLS = ['pinky', 'ring', 'middle', 'index', 'inner']
 
 def V(x, y): return pcbnew.VECTOR2I(MM(x), MM(y))
 
+FACING = {'1': 0.74, '2': 0.75}          # mm from a contact's hole to where its copper stops toward the other contact: 0.81 between the two
 def reach(pd):
-    """Where a switch contact's copper may go on the underside: anywhere on its own side of the line its top's copper keeps toward the other contact."""
-    t = pcbnew.SHAPE_POLY_SET(); pd.TransformShapeToPolygon(t, pcbnew.F_Cu, 0, 1000, pcbnew.ERROR_INSIDE); b = t.BBox(); q = pd.GetPosition(); far = MM(5)
-    mate = next(p.GetPosition() for p in pd.GetParentFootprint().Pads() if {p.GetNumber(), pd.GetNumber()} == {'1', '2'} and p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH)
-    x0, x1 = (q.x - far, b.GetRight()) if mate.x > q.x else (b.GetLeft(), q.x + far); r = pcbnew.SHAPE_POLY_SET(); r.NewOutline()
+    """Where a switch contact's copper may go on the underside: anywhere on its own side of the line FACING keeps it to."""
+    q, far = pd.GetPosition(), MM(5); mate = next(p.GetPosition() for p in pd.GetParentFootprint().Pads() if {p.GetNumber(), pd.GetNumber()} == {'1', '2'} and p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH)
+    f = MM(FACING[pd.GetNumber()]); x0, x1 = (q.x - far, q.x + f) if mate.x > q.x else (q.x - f, q.x + far); r = pcbnew.SHAPE_POLY_SET(); r.NewOutline()
     for x, y in ((x0, q.y - far), (x1, q.y - far), (x1, q.y + far), (x0, q.y + far)): r.Append(x, y)
     return r
 
@@ -523,7 +523,7 @@ class Gen:
         g = hx - 3.0
         h = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Package_TO_SOT_SMD.pretty'), 'SOT-23'), 'U2', hx, hy)
         for pd in h.Pads(): pd.SetNet(self.net({'1': '3V3', '2': 'HALL', '3': 'GND'}[pd.GetNumber()]))
-        if self.s > 0: h.Reference().SetPosition(V(hx + 2.45, hy)); h.Reference().SetTextAngleDegrees(90)     # its label beside it: above it, the board's edge cuts it off
+        if self.s > 0: h.Reference().SetPosition(V(hx + 2.53, hy)); h.Reference().SetTextAngleDegrees(90)     # its label beside it: above it, the board's edge cuts it off
         c = self.place(pcbnew.FootprintLoad(os.path.join(KLIB, 'Capacitor_SMD.pretty'), 'C_0603_1608Metric'), 'C1',
                        hx - self.s * 3.0, hy, 90 * self.s)               # (its 3V3 end toward the front on the left, the back on the right)
         for pd in c.Pads(): pd.SetNet(self.net('3V3' if pd.GetNumber() == '1' else 'GND'))
@@ -1193,7 +1193,7 @@ def thin_rings(b, least=0.18):
 CONTACT_LEAST = 2.7             # mm2, a contact's copper from below with its whole hole: 3.3 as drawn
 def contacts_below(b, ring=0.5):
     """What is wrong with the switches' contacts: on the underside the copper of each is its hole and `ring` round it, kept from
-    the other contact as on the top (`reach`), by area, and no less than CONTACT_LEAST with the hole; the solder mask opens over all of it on both sides. ['SW3 pad 1: its copper below is 0.40 mm2 off']"""
+    the other contact by FACING (`reach`), by area, and no less than CONTACT_LEAST with the hole; the solder mask opens over all of it on both sides. ['SW3 pad 1: its copper below is 0.40 mm2 off']"""
     out, n = [], 0
     def shape(p, ly, grow=0):
         s = pcbnew.SHAPE_POLY_SET(); p.TransformShapeToPolygon(s, ly, grow, 1000, pcbnew.ERROR_INSIDE); return s
@@ -1210,6 +1210,21 @@ def contacts_below(b, ring=0.5):
             for cu, ly in ((pcbnew.F_Cu, pcbnew.F_Mask), (pcbnew.B_Cu, pcbnew.B_Mask)):
                 if not p.IsOnLayer(ly) or p.GetSolderMaskExpansion(ly) < 0: out.append(f'{k}: covered on {pcbnew.LayerName(ly)}')
     return out if n else ['no contact was found']
+
+
+RIB = (0.22, 1.5, 0.42, 1.85)     # mm from a switch's center, y toward the front: a rib under the Kailh housing, 0.05 proud (measured on its 3D model)
+def under_rib(b):
+    """Copper on the top where a switch's rib comes down: ['SW3: C1 under the rib']"""
+    out = []
+    for f in b.GetFootprints():
+        if not f.GetReference().startswith('SW'): continue
+        c = f.GetPosition(); box = pcbnew.SHAPE_POLY_SET(); box.NewOutline()
+        for x, y in ((0, 1), (2, 1), (2, 3), (0, 3)): box.Append(c.x + MM(RIB[x]), c.y + MM(RIB[y]))
+        for t in [*b.GetTracks(), *f.Pads()]:
+            if not t.IsOnLayer(pcbnew.F_Cu) or (hasattr(t, 'GetAttribute') and t.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH) or not t.GetBoundingBox().Intersects(box.BBox()): continue
+            s = pcbnew.SHAPE_POLY_SET(); t.TransformShapeToPolygon(s, pcbnew.F_Cu, 0, 1000, pcbnew.ERROR_INSIDE); s.BooleanIntersection(box)
+            if s.OutlineCount() and s.Area() > 1e6: out.append(f'{f.GetReference()}: {t.GetNetname()} under the rib')
+    return sorted(set(out))
 
 
 SNAG = 0.3                      # mm: a step or a jog shorter than this, between two corners, is one nobody drew on purpose
@@ -1525,18 +1540,19 @@ def selftest():
         for half in ('left', 'right'):
             out = os.path.join(td, half + '.kicad_pcb'); Gen('mikecinq', out, half).run(out); bw = pcbnew.LoadBoard(out)
             every.append(all(f.HasField('Fitted') and f.GetFieldText('Fitted') in ('factory', 'hand') for f in bw.GetFootprints() if f.GetReference() not in bare)); wide.append(close_links(bw) == [])
-            below.append(contacts_below(bw) == []); odd += snags(bw)
+            below.append(contacts_below(bw) == []); odd += snags(bw) + under_rib(bw)
             room.append(hand_room(bw) == [] and thin_rings(bw) == [] and vias_at_pads(bw) == [])
             pegs.append(all(sorted((round(pcbnew.ToMM(p.GetDrillSize().x), 2), round(pcbnew.ToMM(p.GetDrillSize().y), 2)) for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH) == [(1.1, 1.1), (1.1, 1.1), (1.3, 1.3), (1.4, 1.98)] for f in bw.GetFootprints() if f.GetReference().startswith('SW')))
         res['contacts: from below each is bare 0.5 round its hole, on both boards the generator writes'] = all(below)
-        res['snags: no short step, odd angle, small jog or doubled link on either board the generator writes'] = odd == []
+        res['snags: no short step, odd angle, small jog or doubled link, and nothing under a switch\'s rib, on either board the generator writes'] = odd == []
         def odd_one(change):                                     # (the last board with one small shape put in)
-            bs = pcbnew.LoadBoard(out); g = Gen.__new__(Gen); g.b, g.nets = bs, {}; g.net = lambda n: bs.FindNet(n); change(bs, g); return snags(bs)
+            bs = pcbnew.LoadBoard(out); g = Gen.__new__(Gen); g.b, g.nets = bs, {}; g.net = lambda n: bs.FindNet(n); change(bs, g); return snags(bs) + under_rib(bs)
         def step(bs, g):
             p = next(p for f in bs.GetFootprints() if f.GetReference() == 'SW3' for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH and p.GetNumber() == '1')
             p.DeletePrimitivesList(pcbnew.F_Cu); p.AddPrimitivePoly(pcbnew.F_Cu, pcbnew.VECTOR_VECTOR2I([V(x, y) for x, y in ((-0.9, -1.5), (0.65, -1.5), (0.65, -0.5), (0.74, -0.5), (0.74, 1), (-0.9, 1))]), 0, True)
         for what, change, said in (('a step in a pad', step, 'SW3 pad 1: a step of 0.09'), ('a slanted link', lambda bs, g: g.track([(200, 0), (205, 0.1)], 'R1'), 'degrees'),
-                                   ('a small jog', lambda bs, g: g.track([(200, 0), (200, 5), (200.2, 5.2), (200.2, 9)], 'R1'), 'a jog of 0.28'), ('a link drawn twice', lambda bs, g: (g.track([(200, 0), (200, 5)], 'R1'), g.track([(200, 5), (200, 0)], 'R1')), 'drawn twice')):
+                                   ('a small jog', lambda bs, g: g.track([(200, 0), (200, 5), (200.2, 5.2), (200.2, 9)], 'R1'), 'a jog of 0.28'), ('a link under a switch\'s rib', lambda bs, g: (lambda c: g.track([(c.x / 1e6 + 0.43, c.y / 1e6 - 1), (c.x / 1e6 + 0.43, c.y / 1e6 + 1.6)], 'R1'))(next(f for f in bs.GetFootprints() if f.GetReference() == 'SW3').GetPosition()), 'SW3: R1 under the rib'),
+                                   ('a link drawn twice', lambda bs, g: (g.track([(200, 0), (200, 5)], 'R1'), g.track([(200, 5), (200, 0)], 'R1')), 'drawn twice')):
             w = odd_one(change); res[f'snags: {what} is found (planted)'] = len(w) == 1 and said in w[0]
         def spoil(change):                                       # (one contact of the last board spoiled by itself, then put back by reading the board again)
             bs = pcbnew.LoadBoard(out); p = next(p for f in bs.GetFootprints() if f.GetReference() == 'SW3' for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH and p.GetNumber() == '1'); change(p); return contacts_below(bs)
