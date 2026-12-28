@@ -181,10 +181,11 @@ class Gen:
 
     # The switch's two contacts are soldered from below against half-holes on the edge of its slot. Delta Omega's pads
     # leave a 0.1 mm ring; these grow away from the slot to give the joint more copper, holes unmoved. Measured against
-    # both switches' 3D models (Kailh PG1316S, Cherry MX ULP): pad 1 grows left, and narrows above its hole to clear a
-    # plastic rib under the Kailh housing; both stop 0.9 mm from the centre line, where the Kailh housing sits on the
+    # both switches' 3D models (Kailh PG1316S, Cherry MX ULP): pad 1 grows left, and draws in behind its hole, in one
+    # smooth line (EASE), to clear a plastic rib under the Kailh housing (x 0.22 to 0.42, y 1.5 to 1.85); both stop 0.9 mm from the centre line, where the Kailh housing sits on the
     # board. Rings 0.19 mm or more, 0.81 mm between the pads. Corners relative to the switch centre (y down).
-    CONTACT = {'1': [(-1.45, 0.9), (0.15, 0.9), (0.15, 1.9), (0.24, 1.9), (0.24, 3.4), (-1.45, 3.4)],
+    EASE = [(0.15 + 0.09 * (3 * t * t - 2 * t ** 3), 1.85 + 0.55 * t) for t in (i / 16 for i in range(17))]
+    CONTACT = {'1': [(-1.45, 0.9), (0.15, 0.9), *EASE, (0.24, 3.4), (-1.45, 3.4)],
                '2': [(1.05, 0.9), (2.55, 0.9), (2.55, 3.4), (1.05, 3.4)]}
     def contact_pad(self, pd):
         hole = pd.GetPosition() - pd.GetParent().GetPosition()
@@ -882,12 +883,12 @@ class Gen:
         r1, p12 = sp(R1p, '1'), pxy('12')
         k = abs(r1[1] - p12[1])                                         # (pad 12 lies left of the pull-up and below it)
         self.track([r1, (p12[0] + k, r1[1]), p12], '3V3')
-        # output: from the pull-up's sensor pad down beside C5's link (CLR from it), diagonally to pad 11's height, into it
+        # output: from the pull-up's sensor pad, straight down beside C5's link (CLR from it), diagonally to pad 11's height, into it
         r2, p11 = sp(R1p, '2'), pxy('11')
         xc5 = x4 - 8.0                                                   # C5's link down to pad 10 (wire_far_side)
         xh = xc5 - W - self.CLR
         assert xh <= r2[0] + 0.4, 'the output link would leave the pull-up\'s pad sideways'
-        self.track([r2, (xh, r2[1] + (r2[0] - xh)), (xh, p11[1] - 0.65), (xh - 0.65, p11[1]), p11], 'HALL')
+        self.track([(xh, r2[1]), (xh, p11[1] - 0.65), (xh - 0.65, p11[1]), p11], 'HALL')
         # ground under the module's USB end: a via between the sensor's pad and the capacitor's, up to the lane, the tweezers pad
         # up to it, a via beside pad 13
         y_gnd = self.top + 0.5 + 0.05 + h
@@ -1211,6 +1212,40 @@ def contacts_below(b, ring=0.5):
     return out if n else ['no contact was found']
 
 
+SNAG = 0.3                      # mm: a step or a jog shorter than this, between two corners, is one nobody drew on purpose
+def snags(b, short=SNAG):
+    """Small shapes with no reason: a pad's edge with a step shorter than `short` between two corners, a link at an angle other than 0, 45
+    or 90 degrees, a link that steps sideways by less than `short` and goes on the same way, a link drawn twice. ['SW3 pad 1: a step of 0.09 on F.Cu']"""
+    out, T = [], pcbnew.ToMM; turn = lambda a, c: abs((c - a + 180) % 360 - 180)
+    for f in b.GetFootprints():
+        for p in f.Pads():
+            for ly in (pcbnew.F_Cu, pcbnew.B_Cu):
+                if not p.IsOnLayer(ly) or p.GetShape(ly) != pcbnew.PAD_SHAPE_CUSTOM: continue
+                s = pcbnew.SHAPE_POLY_SET(); p.TransformShapeToPolygon(s, ly, 0, 1000, pcbnew.ERROR_INSIDE)
+                for k in range(s.OutlineCount()):
+                    o = s.COutline(k); P = [(T(o.CPoint(i).x), T(o.CPoint(i).y)) for i in range(o.PointCount())]; P = [q for i, q in enumerate(P) if math.dist(q, P[i - 1]) > 1e-4]; n = len(P)
+                    A = [math.degrees(math.atan2(P[(i + 1) % n][1] - P[i][1], P[(i + 1) % n][0] - P[i][0])) for i in range(n)]
+                    for i in range(n):
+                        d = math.dist(P[i], P[(i + 1) % n])
+                        if d < short and turn(A[i - 1], A[i]) > 25 and turn(A[i], A[(i + 1) % n]) > 25: out.append(f'{f.GetReference()} pad {p.GetNumber()}: a step of {d:.2f} on {pcbnew.LayerName(ly)}')
+    seen, ends = set(), {}
+    for t in b.GetTracks():
+        if t.Type() != pcbnew.PCB_TRACE_T: continue
+        a, c = sorted(((round(T(q.x), 3), round(T(q.y), 3)) for q in (t.GetStart(), t.GetEnd()))); key = (a, c, t.GetLayer()); at = f'{t.GetNetname()} at ({a[0]:.2f}, {a[1]:.2f}) on {pcbnew.LayerName(t.GetLayer())}'
+        if key in seen: out.append(f'{at}: drawn twice'); continue
+        seen.add(key); g = math.degrees(math.atan2(c[1] - a[1], c[0] - a[0]))
+        if min(g % 45, 45 - g % 45) > 0.3: out.append(f'{at}: {g % 180:.1f} degrees')
+        for q, w in ((a, c), (c, a)): ends.setdefault((q, t.GetLayer(), t.GetNetname()), []).append((w, at))
+    way = lambda q, w: math.degrees(math.atan2(w[1] - q[1], w[0] - q[0]))
+    for (q, ly, net), es in ends.items():
+        for w, at in es:                                          # (a short piece q-w: what comes in at q and goes on at w the same way is a jog)
+            if q > w or math.dist(q, w) >= short * math.sqrt(2): continue
+            for u, _ in es:
+                for v, _ in ends.get((w, ly, net), []):
+                    if u != w and v != q and turn(way(u, q), way(w, v)) < 1 and turn(way(u, q), way(q, w)) > 1: out.append(f'{at}: a jog of {math.dist(q, w):.2f}')
+    return sorted(set(out))
+
+
 def close_links(b, gap=LINK_GAP):
     """Every track or via nearer than `gap` to copper of another net on one of its layers, a short included: ['R4 and C6 on B.Cu near (x, y)'].
     The rules place links from different parts of the layout (the keys, the controller), so a change of the spacing can bring two together with
@@ -1486,14 +1521,23 @@ def selftest():
     res['close links: on the other layer, or of the same net, is clear'] = beside(0.0, pcbnew.F_Cu) == [] and beside(0.1, net='A') == []
     import tempfile
     with tempfile.TemporaryDirectory() as td:                    # (each half as written, so a generator that stops naming its parts, or lets links close up, fails)
-        bare = json.load(open(PARTS))['bare']; every, wide, room, pegs, below = [], [], [], [], []
+        bare = json.load(open(PARTS))['bare']; every, wide, room, pegs, below, odd = [], [], [], [], [], []
         for half in ('left', 'right'):
             out = os.path.join(td, half + '.kicad_pcb'); Gen('mikecinq', out, half).run(out); bw = pcbnew.LoadBoard(out)
             every.append(all(f.HasField('Fitted') and f.GetFieldText('Fitted') in ('factory', 'hand') for f in bw.GetFootprints() if f.GetReference() not in bare)); wide.append(close_links(bw) == [])
-            below.append(contacts_below(bw) == [])
+            below.append(contacts_below(bw) == []); odd += snags(bw)
             room.append(hand_room(bw) == [] and thin_rings(bw) == [] and vias_at_pads(bw) == [])
             pegs.append(all(sorted((round(pcbnew.ToMM(p.GetDrillSize().x), 2), round(pcbnew.ToMM(p.GetDrillSize().y), 2)) for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH) == [(1.1, 1.1), (1.1, 1.1), (1.3, 1.3), (1.4, 1.98)] for f in bw.GetFootprints() if f.GetReference().startswith('SW')))
         res['contacts: from below each is bare 0.5 round its hole, on both boards the generator writes'] = all(below)
+        res['snags: no short step, odd angle, small jog or doubled link on either board the generator writes'] = odd == []
+        def odd_one(change):                                     # (the last board with one small shape put in)
+            bs = pcbnew.LoadBoard(out); g = Gen.__new__(Gen); g.b, g.nets = bs, {}; g.net = lambda n: bs.FindNet(n); change(bs, g); return snags(bs)
+        def step(bs, g):
+            p = next(p for f in bs.GetFootprints() if f.GetReference() == 'SW3' for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH and p.GetNumber() == '1')
+            p.DeletePrimitivesList(pcbnew.F_Cu); p.AddPrimitivePoly(pcbnew.F_Cu, pcbnew.VECTOR_VECTOR2I([V(x, y) for x, y in ((-0.9, -1.5), (0.65, -1.5), (0.65, -0.5), (0.74, -0.5), (0.74, 1), (-0.9, 1))]), 0, True)
+        for what, change, said in (('a step in a pad', step, 'SW3 pad 1: a step of 0.09'), ('a slanted link', lambda bs, g: g.track([(200, 0), (205, 0.1)], 'R1'), 'degrees'),
+                                   ('a small jog', lambda bs, g: g.track([(200, 0), (200, 5), (200.2, 5.2), (200.2, 9)], 'R1'), 'a jog of 0.28'), ('a link drawn twice', lambda bs, g: (g.track([(200, 0), (200, 5)], 'R1'), g.track([(200, 5), (200, 0)], 'R1')), 'drawn twice')):
+            w = odd_one(change); res[f'snags: {what} is found (planted)'] = len(w) == 1 and said in w[0]
         def spoil(change):                                       # (one contact of the last board spoiled by itself, then put back by reading the board again)
             bs = pcbnew.LoadBoard(out); p = next(p for f in bs.GetFootprints() if f.GetReference() == 'SW3' for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH and p.GetNumber() == '1'); change(p); return contacts_below(bs)
         def of(points): return lambda p: (p.DeletePrimitivesList(pcbnew.B_Cu), p.SetSize(pcbnew.B_Cu, pcbnew.VECTOR2I(MM(0.2), MM(0.2))), p.AddPrimitivePoly(pcbnew.B_Cu, pcbnew.VECTOR_VECTOR2I([V(x, y) for x, y in points]), 0, True))
