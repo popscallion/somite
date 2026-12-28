@@ -122,8 +122,8 @@ estimates. Parts placed side by side by rule keep their courtyards apart: the se
 courtyard 0.2 mm below the sensor's.
 
 The empty parts of both sides are copper on the circuit's ground, and the metal frame of every switch is soldered to it, so a spark
-from a finger has a way to ground other than through the controller. It keeps 0.3 mm from everything else, and 1.2 mm from the
-battery's plus where that is bare, since a slip of the iron there would short the cell. It ends 5 mm from the area kept clear for the antenna,
+from a finger lands on wide ground copper and not on a thin link to one of the controller's pins. It keeps 0.3 mm from other nets and bare holes,
+0.75 mm from the board's edge, and 1.2 mm from the battery's plus where that is bare, since a slip of the iron there would short the cell. It ends 5 mm from the area kept clear for the antenna,
 beside it and past it, and 1 mm from it toward the USB port. How far the radio reaches with it hasn't been measured. A ring round the screw hole by the
 inner thumb key is bare on the top: a metal case that rests on it there with bare metal is on ground too.
 

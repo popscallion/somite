@@ -944,8 +944,9 @@ class Gen:
     # empty parts of both sides are copper on the circuit's ground, and every frame is soldered to it. It keeps GROUND_CLR from
     # other nets, more than the board house needs, for the hand that solders the contacts; GROUND_EDGE from the board's edge, clear
     # of a metal case; and
-    # GROUND_FROM_ANTENNA from the area kept clear for the controller's antenna, beside it and past the board side of it, 1 mm toward the USB port (the
-    # module's own ground is there). Round the battery's plus it stays BATTERY_CLR away wherever that is bare (the rules file holds both clearances).
+    # GROUND_FROM_ANTENNA from the area kept clear for the controller's antenna, beside it and past the module's end, but 1 mm toward
+    # the USB port, where the module has ground of its own. Round the battery's plus, wherever that is bare, it stays BATTERY_CLR away.
+    # The rules file makes the filler keep the distances to nets, bare holes and the plus; ground_faults measures them all.
     GROUND_CLR, GROUND_EDGE, GROUND_FROM_ANTENNA, STITCH, BATTERY_CLR = 0.3, 0.75, 5.0, 14.0, 1.2
     def ground_copper(self):
         T = pcbnew.ToMM; b = self.b; gnd = self.net('GND'); shape = pcbnew.SHAPE_POLY_SET()
@@ -1357,6 +1358,14 @@ def ground_faults(b, antenna):
                 if p.GetNetname() != 'BAT+' or not p.IsOnLayer(ly): continue
                 o = pcbnew.SHAPE_POLY_SET(); p.TransformShapeToPolygon(o, ly, MM(Gen.BATTERY_CLR - 0.02), 1000, pcbnew.ERROR_INSIDE); o.BooleanIntersection(q)
                 if o.Area() > 1e9: out.append(f'{pcbnew.LayerName(ly)}: ground copper nearer than {Gen.BATTERY_CLR} to {f.GetReference()} pad {p.GetNumber()}, the battery\'s plus')
+        for what, grown in (('another net', [t for t in b.GetTracks() if t.GetNetname() != 'GND'] + [p for f in b.GetFootprints() for p in f.Pads() if p.GetNetname() != 'GND' and p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]),
+                            ('a bare hole', [p for f in b.GetFootprints() for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH])):
+            o = pcbnew.SHAPE_POLY_SET()                         # (all of them grown together and cut with the copper once: one by one takes minutes)
+            for t in grown:
+                if what == 'a bare hole': t.TransformHoleToPolygon(o, MM(Gen.GROUND_CLR - 0.02), 1000, pcbnew.ERROR_INSIDE)
+                elif t.IsOnLayer(ly): t.TransformShapeToPolygon(o, ly, MM(Gen.GROUND_CLR - 0.02), 1000, pcbnew.ERROR_INSIDE)
+            o.BooleanIntersection(q)
+            if o.Area() > 1e8: c = o.Outline(0).BBox().GetCenter(); out.append(f'{pcbnew.LayerName(ly)}: ground copper nearer than {Gen.GROUND_CLR} to {what} near ({T(c.x):.1f}, {T(c.y):.1f})')
     if not any(p.GetNetname() == 'BAT+' for f in b.GetFootprints() for p in f.Pads()): out.append('no pad of the battery\'s plus to keep clear of')
     rings = [g for g in b.GetDrawings() if g.GetLayer() == pcbnew.F_Mask]; hole = next(f for f in b.GetFootprints() if f.GetReference() == 'H1').GetPosition(); r0, r1 = Gen.BARE_RING
     if len(rings) != 1: out.append(f'{len(rings)} rings at the screw hole, not 1')
@@ -1679,6 +1688,10 @@ def selftest():
             return f
         for ref in ('BT1', 'U1'):
             res[f'ground: copper 0.6 from the battery\'s plus at {ref} is found (planted)'] = any(f'to {ref} pad' in q for q in ground_after(by_plus(ref), fill=False))
+        def link_in_it(bs): t = next(t for t in bs.GetTracks() if t.Type() == pcbnew.PCB_TRACE_T and t.GetNetname() == 'R1' and t.GetLayer() == pcbnew.B_Cu and t.GetLength() > MM(3)); t.Move(pcbnew.VECTOR2I(MM(0.1), MM(0.1)))
+        def hole_moved(bs): next(p for f in bs.GetFootprints() if f.GetReference() == 'SW3' for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH).Move(pcbnew.VECTOR2I(MM(0.1), 0))
+        for what, change, said in (('a link 0.2 from it', link_in_it, 'to another net'), ('a bare hole 0.2 from it', hole_moved, 'to a bare hole')):
+            w = ground_after(change, fill=False); res[f'ground: {what} is found (planted)'] = w != [] and all(said in q for q in w)
         for what, change in (('a ring beside its hole', lambda bs: ring(bs).Move(pcbnew.VECTOR2I(MM(-0.3), 0))), ('a ring drawn thin', lambda bs: ring(bs).SetWidth(MM(0.05)))):
             res[f'ground: {what} is found (planted)'] = any('not round the screw hole' in q for q in ground_after(change, fill=False))
         def under_ring(bs): g = Gen.__new__(Gen); g.b, g.nets = bs, {}; g.net = bs.FindNet; c = ring(bs).GetCenter(); g.track([(pcbnew.ToMM(c.x) - 1.9, pcbnew.ToMM(c.y) - 1), (pcbnew.ToMM(c.x) - 1.9, pcbnew.ToMM(c.y) + 1)], 'R1')
