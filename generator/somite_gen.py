@@ -460,7 +460,7 @@ class Gen:
     # least. Pads 7 and 14 take 0.28; the three half-holes at the window 0.2, no more, so that the pad under the module's
     # BAT+ comes no nearer its minus pad beside it than it must.
     RING = {'7': 0.28, '14': 0.28, '15': 0.2, '17': 0.2, '21': 0.2}
-    TOWER_GAP = float(os.environ.get('SOMITE_TOWER_GAP', '3.0'))
+    TOWER_GAP = 3.0
     BATTERY = (13.5, 37.0)       # pocket for a protected 301230 cell, wires leaving the top end
     def add_tower(self, keys):
         # worked out for the left half; on the right half every x is mirrored (M), but each part keeps its orientation
@@ -490,11 +490,15 @@ class Gen:
         r.SetStart(V(self.battery[0], self.battery[1])); r.SetEnd(V(self.battery[2], self.battery[3]))
         r.SetLayer(pcbnew.F_Fab); r.SetWidth(MM(0.15)); self.b.Add(r)
         bp = self.place(self.load('battery'), 'BT1', cx, by0 + 2.0)
-        # the battery's pads, spread 8 mm apart and offset 2.2 mm so its bare leads cannot touch, each marked
+        # the battery's pads, spread 8 mm apart and offset 2.2 mm so its bare leads cannot touch, each marked, with a courtyard round
+        # both (the kept footprint has none, and KiCad doesn't miss it), so that a part put on them or between them is seen
         for pd in bp.Pads():
             plus = pd.GetNumber() == '2'
             pd.SetNet(self.net('BAT+' if plus else 'GND'))
             pd.SetPosition(V(cx - 4.0, by0 + 1.9) if plus else V(cx + 4.0, by0 + 4.1))
+        T = pcbnew.ToMM; bb = [p.GetBoundingBox() for p in bp.Pads()]; cy = pcbnew.PCB_SHAPE(bp, pcbnew.SHAPE_T_RECT)
+        cy.SetStart(V(min(T(q.GetLeft()) for q in bb) - 0.25, min(T(q.GetTop()) for q in bb) - 0.25)); cy.SetEnd(V(max(T(q.GetRight()) for q in bb) + 0.25, max(T(q.GetBottom()) for q in bb) + 0.25))
+        cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(MM(0.05)); bp.Add(cy)
         for text, x, y, h in (('+', cx - 6.3, by0 + 1.9, 2.0), ('−', cx + 6.3, by0 + 4.1, 2.0), ('BAT', cx, by0 + 3.0, 1.0)):
             t = pcbnew.PCB_TEXT(self.b); t.SetText(text); t.SetPosition(V(x, y)); t.SetLayer(pcbnew.F_SilkS)
             t.SetTextSize(pcbnew.VECTOR2I(MM(h), MM(h))); t.SetTextThickness(MM(0.2 if h > 1 else 0.15)); self.b.Add(t)
@@ -786,10 +790,10 @@ class Gen:
         self.track([(xl, r3[1]), (xr, r3[1])], 'R3'); self.via(xr, r3[1], 'R3')
         self.track([(xr, r3[1]), (xr, p7[1])], 'R3', pcbnew.B_Cu); self.via(xr, p7[1], 'R3')
         self.track([(xr, p7[1]), p7, h7], 'R3')
-        # ---- the sensor's links, across the module's USB end. Lanes from the board's back edge (copper 0.5 inside it):
+        # ---- the sensor's links, across the module's USB end. Lanes from the board's back edge (copper EDGE_CLR inside it):
         # ground on the top layer, the supply under it on the bottom layer and the output beside that. Each goes down to the bottom layer
         # by a via clear of the ground lane, and turns up into its own
-        y_gnd = y_3v3 = self.top + 0.5 + 0.05 + c
+        y_gnd = y_3v3 = self.top + EDGE_CLR + 0.001 + c
         y_hall = y_3v3 + W + self.CLR
         y_via = y_gnd + c + self.CLR + h
         # down between the window cut and the far pads, the output nearest the window, the supply outside it, ground on
@@ -809,11 +813,12 @@ class Gen:
         self.track([rh, (xh, rh[1]), (xh, y_via)], 'HALL'); self.via(xh, y_via, 'HALL')
         self.track([(xh, y_via), (xh + y_via - y_hall, y_hall), (x_hall, y_hall), (x_hall, p11[1]), (fv, p11[1])], 'HALL', pcbnew.B_Cu)
         self.via(fv, p11[1], 'HALL'); self.track([(fv, p11[1]), p11], 'HALL')
-        # supply: from the sensor's supply pad up to a via on its lane, across, down, a via into pad 12
+        # supply: from the sensor's supply pad right to a via at the pad's own height, up to its lane, across, down, a via into pad 12
         s1 = sp(U2, '1'); p12 = pxy('12')
+        assert s1[1] >= y_via - 1e-6, 'the supply\'s via beside the sensor too near the ground lane'
         xv3 = s1[0] + 1.3                                                # (beside the pad, not at its edge: VIA_PAD)
-        self.track([s1, (s1[0], y_via), (xv3, y_via)], '3V3'); self.via(xv3, y_via, '3V3')
-        self.track([(xv3, y_via), (xv3 + y_via - y_3v3, y_3v3), (x_3v3, y_3v3), (x_3v3, p12[1]), (fv, p12[1])], '3V3', pcbnew.B_Cu)
+        self.track([s1, (xv3, s1[1])], '3V3'); self.via(xv3, s1[1], '3V3')
+        self.track([(xv3, s1[1]), (xv3 + s1[1] - y_3v3, y_3v3), (x_3v3, y_3v3), (x_3v3, p12[1]), (fv, p12[1])], '3V3', pcbnew.B_Cu)
         self.via(fv, p12[1], '3V3'); self.track([(fv, p12[1]), p12], '3V3')
         # ground: the capacitor's pad up to the lane, the sensor's up beside it, across and down into pad 13, all on top
         s3, c2 = sp(U2, '3'), sp(C1, '2'); p13 = pxy('13'); xs3 = hx + 2.0
@@ -835,8 +840,8 @@ class Gen:
         self.track([(xg, yo), (xg, y_gnd)], 'GND')
         # ---- past the lower cut-out on the right: one lane, a layer each
         cut = lower_cut(u)
-        xs = ((cut[2] + 0.5 + c) + (self.tower_x1 - 0.5 - c)) / 2       # midway between the cut-out's and the board edge's limits
-        assert xs - c - 0.5 >= cut[2] - 1e-6 and xs + c + 0.5 <= self.tower_x1 + 1e-6, 'no lane beside the lower cut-out'
+        xs = self.tower_x1 - EDGE_CLR - 0.001 - c                          # as near the board's edge as a link may be
+        assert xs - c - 0.5 >= cut[2] - 1e-6, 'no lane beside the lower cut-out'
         assert xs - c >= ux + 8.75 + 0.1, 'the lane beside the cut-out under the module\'s edge'
         x5, y5 = 5 * px, self.stag[4] + 3 * py + self.indrop             # the inboard thumb key
         # R4: up the bottom layer under the battery from the thumb's row via, a via, then the top layer up and right below
@@ -934,6 +939,10 @@ class Gen:
         links has KiCad follow the copper, and it gives a track lying on another net's pad that pad's net, which hides the short."""
         near = close_links(self.b)
         if near: raise SystemExit(f'links closer than {LINK_GAP} mm to other copper: {"; ".join(near)}')
+        bare = no_courtyard(self.b)
+        if bare: raise SystemExit(f'parts with no courtyard: {", ".join(bare)}')
+        near = edge_links(self.b)
+        if near: raise SystemExit(f'links closer than {EDGE_CLR} mm to the board\'s edge: {"; ".join(near)}')
         for what, bad in (('parts too near a pad soldered by hand', hand_room(self.b)), ('copper too thin round a plated hole', thin_rings(self.b)), ('a via at a pad', vias_at_pads(self.b))):
             if bad: raise SystemExit(f'{what}: {"; ".join(bad)}')
         left = open_links(self.b)
@@ -1381,6 +1390,30 @@ def ground_faults(b, antenna):
     return sorted(set(out))
 
 
+EDGE_CLR = 0.75    # mm between a link and the board's outer edge, at least: a metal case stands round the edge, and solder mask alone is no insulation
+def edge_links(b, least=EDGE_CLR):
+    """Every copper nearer than `least` to the board's outer edge: ['R4 on F.Cu 0.71 from the edge near (97.8, 7.1)']. All but the controller's own pads, which its module
+    fixes beside the edge (0.55 and 0.61 from it), and the ground copper, which ground_faults holds to GROUND_EDGE."""
+    T, e, out = pcbnew.ToMM, pcbnew.SHAPE_POLY_SET(), []; b.GetBoardPolygonOutlines(e, True); o = e.COutline(0)
+    ring = pcbnew.SHAPE_LINE_CHAIN(); [ring.Append(o.CPoint(i % o.PointCount())) for i in range(o.PointCount() + 1)]; ring.SetClosed(False)          # (open: a closed one counts as filled)
+    for t in [*b.GetTracks(), *(p for f in b.GetFootprints() if f.GetReference() != 'U1' for p in f.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH)]:
+        for ly in (pcbnew.F_Cu, pcbnew.B_Cu):
+            if not t.IsOnLayer(ly) or not t.GetEffectiveShape(ly).Collide(ring, MM(least) - 1): continue
+            lo, hi = 0.0, least
+            while hi - lo > 0.005: lo, hi = (lo, (lo + hi) / 2) if t.GetEffectiveShape(ly).Collide(ring, MM((lo + hi) / 2)) else ((lo + hi) / 2, hi)
+            c = t.GetEnd() if t.Type() == pcbnew.PCB_TRACE_T else t.GetPosition(); out.append(f'{t.GetNetname() or "a pad with no net"} on {pcbnew.LayerName(ly)} {hi:.2f} from the edge near ({T(c.x):.1f}, {T(c.y):.1f})')
+    return sorted(set(out))
+
+
+def no_courtyard(b):
+    """The parts with no closed courtyard on their side: another part could stand on one of these and KiCad's check would say nothing (it leaves a missing courtyard out by default)."""
+    out = []
+    for f in b.GetFootprints():
+        f.BuildCourtyardCaches()
+        if not f.GetCourtyard(pcbnew.B_CrtYd if f.IsFlipped() else pcbnew.F_CrtYd).OutlineCount(): out.append(f.GetReference())
+    return sorted(out)
+
+
 def close_links(b, gap=LINK_GAP):
     """Every track or via nearer than `gap` to copper of another net on one of its layers, a short included: ['R4 and C6 on B.Cu near (x, y)'].
     The rules place links from different parts of the layout (the keys, the controller), so a change of the spacing can bring two together with
@@ -1656,10 +1689,17 @@ def selftest():
     res['close links: on the other layer, or of the same net, is clear'] = beside(0.0, pcbnew.F_Cu) == [] and beside(0.1, net='A') == []
     import tempfile
     with tempfile.TemporaryDirectory() as td:                    # (each half as written, so a generator that stops naming its parts, or lets links close up, fails)
-        bare = json.load(open(PARTS))['bare']; every, wide, room, pegs, below, odd, grounds = [], [], [], [], [], [], []
+        bare = json.load(open(PARTS))['bare']; edge, yards = [], []; every, wide, room, pegs, below, odd, grounds = [], [], [], [], [], [], []
         for half in ('left', 'right'):
             out = os.path.join(td, half + '.kicad_pcb'); Gen('mikecinq', out, half).run(out); bw = pcbnew.LoadBoard(out)
             every.append(all(f.HasField('Fitted') and f.GetFieldText('Fitted') in ('factory', 'hand') for f in bw.GetFootprints() if f.GetReference() not in bare)); wide.append(close_links(bw) == [])
+            s_ = 1 if half == 'left' else -1; o_ = pcbnew.SHAPE_POLY_SET(); bw.GetBoardPolygonOutlines(o_, True); side = pcbnew.ToMM(o_.BBox().GetRight() if s_ > 0 else o_.BBox().GetLeft())
+            def by_edge(d):
+                t = pcbnew.PCB_TRACK(bw); t.SetStart(V(side - s_ * (d + W / 2), 20)); t.SetEnd(V(side - s_ * (d + W / 2), 24)); t.SetWidth(MM(W)); t.SetLayer(pcbnew.B_Cu); bw.Add(t); n = len(edge_links(bw)); bw.Remove(t); return n
+            edge.append((edge_links(bw), by_edge(0.70), by_edge(0.80)))
+            now, bt = no_courtyard(bw), next(f for f in bw.GetFootprints() if f.GetReference() == 'BT1'); mine = [g for g in bt.GraphicalItems() if g.GetLayer() == pcbnew.F_CrtYd]
+            for g in mine: bt.Remove(g)
+            yards.append((now, no_courtyard(bw))); [bt.Add(g) for g in mine]
             below.append(contacts_below(bw) == []); odd += snags(bw) + under_rib(bw)
             q = next(z for z in bw.Zones() if z.GetIsRuleArea() and z.GetZoneName() == 'antenna').GetBoundingBox(); grounds += ground_faults(bw, tuple(map(pcbnew.ToMM, (q.GetLeft(), q.GetTop(), q.GetRight(), q.GetBottom() - MM(Gen.ANTENNA_PAST)))))
             room.append(hand_room(bw) == [] and thin_rings(bw) == [] and vias_at_pads(bw) == [])
@@ -1721,8 +1761,12 @@ def selftest():
             res[f'contacts: {what} is found (planted)'] = [w.split(':')[0] for w in spoil(change)][:1] == ['SW3 pad 1']
         res['parts: every part on both boards the generator writes says what it is and who fits it'] = all(every)
         res['close links: none on either board the generator writes'] = all(wide)
+        res['edge: no link nearer than 0.75 to the edge on either board; one 0.70 from it is named, one 0.80 is not (planted)'] = edge == [([], 1, 0)] * 2
+        res['courtyards: every part on both boards has one; the battery\'s pads without theirs are named (planted)'] = yards == [([], ['BT1'])] * 2
         res['hand room, rings, vias at pads: none on either board the generator writes'] = all(room)
         res['locating holes: a switch\'s four are drawn over what the pegs need, on both boards'] = all(pegs)
+    asks = lambda t: 'os.' + 'environ' in t or 'get' + 'env' in t          # (split, so that this line isn't one)
+    res['a board is made from this repository\'s files alone: nothing here asks the environment; a line that does is found (planted)'] = not asks(open(os.path.abspath(__file__)).read()) and asks("GAP = float(os." + "environ.get('GAP', '3'))")
     for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
     sys.exit(0 if all(res.values()) else 1)
 

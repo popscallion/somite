@@ -114,7 +114,7 @@ The board's edge is the keycap openings grown 0.46 mm all round (beside the cont
 so the ledge the case keeps over the board's edge is the same width everywhere, and no outside corner of the board is
 tighter than 1.15 mm, so it sits evenly inside the case's pocket, whose corners are 1.5 mm.
 
-The controller's chip antenna sits in the module's end away from its USB-C port, a little off centre toward D0-D6. The
+The controller's chip antenna sits in the module's end away from its USB-C port, a little off center toward D0-D6. The
 generator keeps the module's last 4.5 mm, between its two rows of edge pads, free of copper: a rule area on both
 layers, which runs 1.9 mm past the module's end as well and which KiCad's design check enforces. The tracks that must pass that end (the battery's, and the two from the
 inboard thumb key) run along or outside the pad rows, and the generator refuses any track it draws inside it. Seeed gives no keep-out for the module, so both are
@@ -126,6 +126,10 @@ from a finger lands on wide ground copper and not on a thin link to one of the c
 0.75 mm from the board's edge, and 1.2 mm from the battery's plus where that is bare, since a slip of the iron there would short the cell. It ends 5 mm from the area kept clear for the antenna,
 beside it and past it, and 1 mm from it toward the USB port. How far the radio reaches with it hasn't been measured. A ring round the screw hole by the
 inner thumb key is bare on the top: a metal case that rests on it there with bare metal is on ground too.
+
+Every link stays 0.75 mm from the board's outer edge as well, since a metal case would stand round it and solder mask alone is no insulation.
+The controller's own pads can't: the module's shape puts the seven beside the edge 0.55 mm from it on the right half and 0.6 on the left, and
+solder will stand on them. A metal case has to keep its own distance there: a wider pocket beside the controller, or an insulating strip on its wall.
 
 Some of the parts are soldered by hand after the board house has fitted the others, and the board leaves room for that and for
 the makers' tolerances. The generator refuses a part of the sensor's within 1.2 mm of one of the controller's or the battery's

@@ -9,7 +9,7 @@ no reset button, the controller's reset pad alone on its net, and a bare ground 
 nothing from the generator: keys are placed by where they sit, and pins by Seeed's XIAO pinout.
 Exit 0 when everything matches, 1 with a list of what does not.
   "$KICAD_PY" generator/check_wiring.py --selftest
-generates a left half and checks it, then plants a diode turned round and two rows swapped, each of which must be found.
+generates each half and checks it, then plants on each a diode turned round, two rows and two columns swapped and the tweezers pad moved, each of which must be found.
 """
 import os, re, sys
 import pcbnew
@@ -107,31 +107,32 @@ def check(b, half):
 
 
 def selftest():
-    """A left half generated here matches the firmware; turned round, one diode is found, and two rows swapped at the
-    controller are found."""
+    """Each half generated here matches the firmware; and on each, its own pins and its own overlay, a diode turned round, two rows swapped at the
+    controller, two columns swapped there, and the tweezers pad moved off are found."""
     import tempfile
     sys.path.insert(0, HERE)
     from somite_gen import Gen
-    out = os.path.join(tempfile.mkdtemp(prefix='somite-wiring-'), 'left.kicad_pcb')
-    Gen('mikecinq', out, 'left').run(out)
     res = {}
-    b = pcbnew.LoadBoard(out); bad, keys, _, _ = check(b, 'left')
-    res['the generated left half matches the firmware'] = not bad and keys == 18
-    b = pcbnew.LoadBoard(out); d = next(f for f in b.GetFootprints() if f.GetReference() == 'D3')
-    p1, p2 = (next(p for p in d.Pads() if p.GetNumber() == n) for n in ('1', '2'))
-    n1, n2 = p1.GetNet(), p2.GetNet(); p1.SetNet(n2); p2.SetNet(n1)
-    bad = check(b, 'left')[0]
-    res['a diode turned round is found (planted)'] = any('D3' in x and 'wrong way' in x for x in bad)
-    b = pcbnew.LoadBoard(out); u = next(f for f in b.GetFootprints() if f.GetReference() == 'U1')
-    q6, q7 = ([p for p in u.Pads() if p.GetNumber() == n] for n in ('6', '7'))         # the rows R1 and R2 at the controller (each
-    m6, m7 = q6[0].GetNet(), q7[0].GetNet()                                             # pad of the number: the footprint has two 7s)
-    for p in q6: p.SetNet(m7)
-    for p in q7: p.SetNet(m6)
-    bad = check(b, 'left')[0]
-    res['two rows swapped at the controller are found (planted)'] = any('scans it at RC' in x for x in bad)
-    b = pcbnew.LoadBoard(out); tp = next(f for f in b.GetFootprints() if f.GetReference() == 'TP1')
-    tp.SetPosition(tp.GetPosition() + pcbnew.VECTOR2I(pcbnew.FromMM(4.0), 0))
-    res['the tweezers pad moved 4 mm off is found (planted)'] = any('TP1' in x for x in check(b, 'left')[0])
+    for half in ('left', 'right'):
+        out = os.path.join(tempfile.mkdtemp(prefix='somite-wiring-'), half + '.kicad_pcb')
+        Gen('mikecinq', out, half).run(out)
+        b = pcbnew.LoadBoard(out); bad, keys, _, _ = check(b, half)
+        res[f'{half}: the generated half matches the firmware'] = not bad and keys == 18
+        res[f'{half}: and not the other half\'s firmware (planted)'] = bool(check(b, 'right' if half == 'left' else 'left')[0])
+        b = pcbnew.LoadBoard(out); d = next(f for f in b.GetFootprints() if f.GetReference() == 'D3')
+        p1, p2 = (next(p for p in d.Pads() if p.GetNumber() == n) for n in ('1', '2'))
+        n1, n2 = p1.GetNet(), p2.GetNet(); p1.SetNet(n2); p2.SetNet(n1)
+        res[f'{half}: a diode turned round is found (planted)'] = any('D3' in x and 'wrong way' in x for x in check(b, half)[0])
+        for what, x, y in (('rows', 'R1', 'R2'), ('columns', 'C1', 'C2')):
+            b = pcbnew.LoadBoard(out); u = next(f for f in b.GetFootprints() if f.GetReference() == 'U1')
+            qx, qy = ([p for p in u.Pads() if p.GetNetname() == n] for n in (x, y))         # (every pad on the net: the footprint has two 7s)
+            mx, my = qx[0].GetNet(), qy[0].GetNet()
+            for p in qx: p.SetNet(my)
+            for p in qy: p.SetNet(mx)
+            res[f'{half}: two {what} swapped at the controller are found (planted)'] = any('scans it at RC' in q for q in check(b, half)[0])
+        b = pcbnew.LoadBoard(out); tp = next(f for f in b.GetFootprints() if f.GetReference() == 'TP1')
+        tp.SetPosition(tp.GetPosition() + pcbnew.VECTOR2I(pcbnew.FromMM(4.0), 0))
+        res[f'{half}: the tweezers pad moved 4 mm off is found (planted)'] = any('TP1' in x for x in check(b, half)[0])
     for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
     return all(res.values())
 
