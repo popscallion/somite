@@ -943,8 +943,10 @@ class Gen:
     # The switches' metal frames stand 0.25 mm from live copper at the nearest, and a spark from a finger can cross that. So the
     # empty parts of both sides are copper on the circuit's ground, and every frame is soldered to it. It keeps GROUND_CLR from
     # other nets, more than the board house needs, for the hand that solders the contacts; GROUND_EDGE from the board's edge, clear
-    # of a metal case; and well away from the controller's antenna, further than the links do (GROUND_FROM_ANTENNA).
-    GROUND_CLR, GROUND_EDGE, GROUND_FROM_ANTENNA, STITCH = 0.3, 0.75, 5.0, 14.0
+    # of a metal case; and
+    # GROUND_FROM_ANTENNA from the area kept clear for the controller's antenna, beside it and past the board side of it, 1 mm toward the USB port (the
+    # module's own ground is there). Round the battery's plus it stays BATTERY_CLR away wherever that is bare (the rules file holds both clearances).
+    GROUND_CLR, GROUND_EDGE, GROUND_FROM_ANTENNA, STITCH, BATTERY_CLR = 0.3, 0.75, 5.0, 14.0, 1.2
     def ground_copper(self):
         T = pcbnew.ToMM; b = self.b; gnd = self.net('GND'); shape = pcbnew.SHAPE_POLY_SET()
         for f in b.GetFootprints():
@@ -978,7 +980,7 @@ class Gen:
         h = next(f for f in b.GetFootprints() if f.GetReference() == 'H1').GetPosition(); r0, r1 = self.BARE_RING
         c = pcbnew.PCB_SHAPE(b, pcbnew.SHAPE_T_CIRCLE); c.SetLayer(pcbnew.F_Mask); c.SetCenter(h); c.SetEnd(h + pcbnew.VECTOR2I(MM((r0 + r1) / 2), 0)); c.SetWidth(MM(r1 - r0)); b.Add(c)
 
-    BARE_RING = (1.5, 2.3)          # mm, inner and outer radius: 0.25 outside the hole, and inside what the case rests on (an estimate)
+    BARE_RING = (1.6, 2.3)          # mm, inner and outer radius: 0.35 outside the hole, and inside what the case rests on (an estimate)
     def fill(self): pcbnew.ZONE_FILLER(self.b).Fill(self.b.Zones())
     def grid(self, poly, step=0.25):
         bb = poly.BBox(); st = MM(step)
@@ -1330,7 +1332,7 @@ def snags(b, short=SNAG):
 
 def ground_faults(b, antenna):
     """What is wrong with the ground copper: a side without it, a switch's metal frame not on it, copper of it nearer the board's edge than
-    GROUND_EDGE or near the controller's antenna (its box, `antenna`), the ring at the screw hole not all ground. ['SW3: a frame pad on no net']"""
+    GROUND_EDGE, near the controller's antenna (its box, `antenna`) or near the battery's plus, the ring at the screw hole not round it, not as wide as drawn, or not ground. ['SW3: a frame pad on no net']"""
     T, out = pcbnew.ToMM, []; zs = [z for z in b.Zones() if not z.GetIsRuleArea() and z.GetZoneName() == 'ground']; cu = {}
     for ly in (pcbnew.F_Cu, pcbnew.B_Cu):
         q = pcbnew.SHAPE_POLY_SET()
@@ -1350,9 +1352,16 @@ def ground_faults(b, antenna):
         if o.Area() > 1e9: out.append(f'{pcbnew.LayerName(ly)}: {o.Area() / 1e12:.2f} mm2 nearer the edge than {Gen.GROUND_EDGE}')
         o = pcbnew.SHAPE_POLY_SET(q); o.BooleanIntersection(near)
         if o.Area() > 1e9: out.append(f'{pcbnew.LayerName(ly)}: {o.Area() / 1e12:.2f} mm2 near the antenna')
-    rings = [g for g in b.GetDrawings() if g.GetLayer() == pcbnew.F_Mask]
+        for f in b.GetFootprints():
+            for p in f.Pads():
+                if p.GetNetname() != 'BAT+' or not p.IsOnLayer(ly): continue
+                o = pcbnew.SHAPE_POLY_SET(); p.TransformShapeToPolygon(o, ly, MM(Gen.BATTERY_CLR - 0.02), 1000, pcbnew.ERROR_INSIDE); o.BooleanIntersection(q)
+                if o.Area() > 1e9: out.append(f'{pcbnew.LayerName(ly)}: ground copper nearer than {Gen.BATTERY_CLR} to {f.GetReference()} pad {p.GetNumber()}, the battery\'s plus')
+    if not any(p.GetNetname() == 'BAT+' for f in b.GetFootprints() for p in f.Pads()): out.append('no pad of the battery\'s plus to keep clear of')
+    rings = [g for g in b.GetDrawings() if g.GetLayer() == pcbnew.F_Mask]; hole = next(f for f in b.GetFootprints() if f.GetReference() == 'H1').GetPosition(); r0, r1 = Gen.BARE_RING
     if len(rings) != 1: out.append(f'{len(rings)} rings at the screw hole, not 1')
     for g in rings:
+        if math.dist(g.GetCenter(), hole) > MM(0.01) or abs(g.GetWidth() - MM(r1 - r0)) > MM(0.01) or abs(g.GetRadius() - MM((r0 + r1) / 2)) > MM(0.01): out.append('the ring is not round the screw hole as drawn')
         r = pcbnew.SHAPE_POLY_SET(); g.TransformShapeToPolygon(r, pcbnew.F_Mask, 0, 1000, pcbnew.ERROR_INSIDE); all_ = r.Area()
         for t in [*b.GetTracks(), *(p for f in b.GetFootprints() for p in f.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH)]:
             if t.IsOnLayer(pcbnew.F_Cu) and t.GetNetname() != 'GND' and t.GetBoundingBox().Intersects(r.BBox()):
@@ -1656,13 +1665,22 @@ def selftest():
             if fill: pcbnew.ZONE_FILLER(bs).Fill(bs.Zones())
             return ground_faults(bs, antenna(bs))
         pours = lambda bs: [z for z in bs.Zones() if z.GetZoneName() == 'ground']; ring = lambda bs: next(g for g in bs.GetDrawings() if g.GetLayer() == pcbnew.F_Mask)
-        def add_box(bs, x0, y0, x1, y1):
-            z = pcbnew.ZONE(bs); z.SetLayer(pcbnew.B_Cu); z.SetNet(bs.FindNet('GND')); z.SetZoneName('ground'); z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER); z.SetAssignedPriority(3); z.Outline().NewOutline()
+        def add_box(bs, x0, y0, x1, y1, ly=pcbnew.B_Cu):
+            z = pcbnew.ZONE(bs); z.SetLayer(ly); z.SetNet(bs.FindNet('GND')); z.SetZoneName('ground'); z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER); z.SetAssignedPriority(3); z.Outline().NewOutline()
             for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)): z.Outline().Append(V(x, y))
             bs.Add(z)
         def off_net(bs): next(p for f in bs.GetFootprints() if f.GetReference() == 'SW3' for p in f.Pads() if p.GetNumber() == '3').SetNet(bs.FindNet('R1'))
         def to_edge(bs): q = bs.GetBoardEdgesBoundingBox(); T = pcbnew.ToMM; add_box(bs, T(q.GetLeft()), T(q.GetTop()), T(q.GetRight()), T(q.GetBottom()))
         def by_antenna(bs): a = antenna(bs); add_box(bs, a[0] - 4, a[3] + 2.2, a[2] + 4, a[3] + 4.5)
+        def by_plus(ref):                                        # (copper laid as filled, since the filler keeps the rule)
+            def f(bs):
+                c = next(p for q in bs.GetFootprints() if q.GetReference() == ref for p in q.Pads() if p.GetNetname() == 'BAT+').GetBoundingBox(); T = pcbnew.ToMM
+                add_box(bs, T(c.GetRight()) + 0.6, T(c.GetTop()), T(c.GetRight()) + 1.0, T(c.GetBottom()), pcbnew.F_Cu); z = next(z for z in pours(bs) if z.GetAssignedPriority() == 3); z.SetFilledPolysList(pcbnew.F_Cu, pcbnew.SHAPE_POLY_SET(z.Outline())); z.SetIsFilled(True)
+            return f
+        for ref in ('BT1', 'U1'):
+            res[f'ground: copper 0.6 from the battery\'s plus at {ref} is found (planted)'] = any(f'to {ref} pad' in q for q in ground_after(by_plus(ref), fill=False))
+        for what, change in (('a ring beside its hole', lambda bs: ring(bs).Move(pcbnew.VECTOR2I(MM(-0.3), 0))), ('a ring drawn thin', lambda bs: ring(bs).SetWidth(MM(0.05)))):
+            res[f'ground: {what} is found (planted)'] = any('not round the screw hole' in q for q in ground_after(change, fill=False))
         def under_ring(bs): g = Gen.__new__(Gen); g.b, g.nets = bs, {}; g.net = bs.FindNet; c = ring(bs).GetCenter(); g.track([(pcbnew.ToMM(c.x) - 1.9, pcbnew.ToMM(c.y) - 1), (pcbnew.ToMM(c.x) - 1.9, pcbnew.ToMM(c.y) + 1)], 'R1')
         for what, change, said in (('a frame pad on another net', off_net, 'SW3: a frame pad on R1'), ('copper out to the edge', to_edge, 'nearer the edge than'), ('copper by the antenna', by_antenna, 'near the antenna'),
                                    ('a side with none', lambda bs: [bs.Delete(z) for z in pours(bs) if z.GetLayer() == pcbnew.B_Cu], 'B.Cu: 0 mm2'), ('no ring', lambda bs: bs.Delete(ring(bs)), '0 rings'),

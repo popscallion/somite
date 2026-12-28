@@ -21,6 +21,10 @@
   (condition "A.Type == 'Zone' && A.Name == 'ground'")
   (constraint clearance (min 0.3mm)))
 
+(rule "ground copper to the battery's plus, where it is bare (Somite: 1.2: a slip of the iron there would short the cell)"
+  (condition "A.Type == 'Zone' && A.Name == 'ground' && B.Type == 'Pad' && B.NetName == 'BAT+'")
+  (constraint clearance (min 1.2mm)))
+
 (rule "via size (JLC: 0.2 hole preferred, 0.45 diameter avoids extra cost; minimum 0.15 / 0.25)"
   (condition "A.Type == 'Via'")
   (constraint hole_size (min 0.2mm))
@@ -44,6 +48,10 @@
   (condition "A.Type == 'Pad' && A.Pad_Type == 'NPTH, mechanical'")
   (constraint hole_size (min 0.5mm))
   (constraint hole_clearance (min 0.2mm)))
+
+(rule "ground copper to a bare hole (Somite: 0.3; JLC minimum 0.2)"
+  (condition "A.Type == 'Zone' && A.Name == 'ground' && B.Type == 'Pad' && B.Pad_Type == 'NPTH, mechanical'")
+  (constraint hole_clearance (min 0.3mm)))
 
 (rule "hole to hole (JLC: pad holes 0.45)"
   (constraint hole_to_hole (min 0.45mm)))

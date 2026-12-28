@@ -121,6 +121,12 @@ inboard thumb key) run along or outside the pad rows, and the generator refuses 
 estimates. Parts placed side by side by rule keep their courtyards apart: the sensor's pull-up sits with its
 courtyard 0.2 mm below the sensor's.
 
+The empty parts of both sides are copper on the circuit's ground, and the metal frame of every switch is soldered to it, so a spark
+from a finger has a way to ground other than through the controller. It keeps 0.3 mm from everything else, and 1.2 mm from the
+battery's plus where that is bare, since a slip of the iron there would short the cell. It ends 5 mm from the area kept clear for the antenna,
+beside it and past it, and 1 mm from it toward the USB port. How far the radio reaches with it hasn't been measured. A ring round the screw hole by the
+inner thumb key is bare on the top: a metal case that rests on it there with bare metal is on ground too.
+
 Some of the parts are soldered by hand after the board house has fitted the others, and the board leaves room for that and for
 the makers' tolerances. The generator refuses a part of the sensor's within 1.2 mm of one of the controller's or the battery's
 pads, and a plated hole with less than 0.18 mm of copper round it. It refuses a via whose hole
@@ -143,7 +149,7 @@ for the bootloader.
 Each script checks its own checks against faults planted on purpose:
 
 ```sh
-"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins, rounding, outside corners and folds, the identifiers, the keep-out, placing beside, a link left open or too near another refused, room round hand-soldered pads, thin copper rings, the switches' contacts from below, small steps, jogs and odd angles nobody drew on purpose, a layout the rules don't fit refused, the parts table
+"$KICAD_PY" generator/somite_gen.py --selftest      # the outline's joins, rounding, outside corners and folds, the identifiers, the keep-out, placing beside, a link left open or too near another refused, room round hand-soldered pads, thin copper rings, the switches' contacts from below, small steps, jogs and odd angles nobody drew on purpose, the ground copper, a layout the rules don't fit refused, the parts table
 "$KICAD_PY" generator/check_wiring.py --selftest    # a diode turned round, two rows swapped and the tweezers pad moved off are found
 ```
 
