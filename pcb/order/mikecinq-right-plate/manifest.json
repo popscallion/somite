@@ -1,8 +1,8 @@
 {
  "what": "The order files for the plate that closes the right half from below, as made from the generated board: each file's SHA-1 (12 digits) over its lines less the export's own date stamps. A board change that changes a file is followed by this manifest, made again from that clean commit.",
- "made_at": "567ce0d7ad09",
+ "made_at": "e4668c469726",
  "files": {
-  "countersinks.svg": "d4da60619da9",
+  "countersinks.svg": "72144476d896",
   "B_Cu.gbl": "113080ff6a12",
   "B_Mask.gbs": "9d695722d191",
   "Edge_Cuts.gm1": "7759c88ee6d8",
