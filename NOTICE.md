@@ -73,6 +73,7 @@ One of those footprints is linked to an MIT-licensed project; its notice is unde
 | 2026-12-26 | Parts list: the key switch is Kailh's CPG1316S01D02-01, the light spring (35 gf at its peak), in place of CPG1316S01D02 (60 gf). The footprint and the board are the same |
 | 2026-12-28 | Generator: on the underside the copper of each switch contact is its half-hole and 0.5 mm round it, kept from the other contact as on the top, no longer the whole of the top's shape, so solder spreads less under the board. |
 | 2026-12-28 | Generator: small shapes with no reason straightened. The column's track enters its contact from behind, clear of the rib under the switch; the key's two other links and the bottom of three column tracks run straight; the sensor's links bend at 45 degrees and one stub at the controller runs level. On the top, contact 1 draws in behind its hole in a smooth line, no longer a step. The generator's self-test refuses such shapes. The labels U2 (left half) and TP1 move off the board's edge and off a via. |
+| 2026-12-28 | Added `generator/plate.py` and `generator/plate.json`: the plate that closes each half from below, drawn as a circuit board with no copper, 1.0 mm thick, with a window and four countersunk 2.6 mm holes. Its order files are frozen beside the boards'. The boards are unchanged. |
 
 ## Third-party notices
 

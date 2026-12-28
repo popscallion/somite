@@ -149,6 +149,23 @@ Each script checks its own checks against faults planted on purpose:
 Each board half's order files (the Gerbers, the drill files for plated and unplated holes, the parts list and the parts'
 positions, made from its generated board) are frozen by hash in `pcb/order/<board>-<half>/manifest.json`, so a change to
 what would be manufactured shows as a change there. The files themselves, and the script that exports them, aren't here.
+The plates below are frozen the same way, in `pcb/order/<board>-<half>-plate/`.
+
+### The bottom plate
+
+Each half is closed from below by a plate: a circuit board 1.0 mm thick with no copper, a window, and four holes for countersunk M2 screws.
+
+```sh
+"$KICAD_PY" generator/plate.py plate-left.kicad_pcb
+"$KICAD_PY" generator/plate.py plate-right.kicad_pcb right
+"$KICAD_PY" generator/plate.py --selftest           # a board too thin for its countersinks and a hole at the edge are refused
+```
+
+Its shape, in [`generator/plate.json`](./generator/plate.json), is the case's: it lies in the case's recess, on the keyboard's board. It is
+flat, with no pockets, so the switches' and the controller's solder joints have to be flush with the underside of the board. The two
+halves' outlines are mirror images, but each half needs its own plate: the countersinks are on the outside only, so one turned over
+would have them inside. A board file can't carry a countersink, so the file draws them on User.Drawings with their sizes and the side, to be
+sent along as a picture. No plate has been made yet.
 
 [`case/board_geometry.py`](./case/board_geometry.py) exports what the case is built around from a generated board, and
 records where it came from: this repository's commit, whether the generator, firmware or case files had changes not
