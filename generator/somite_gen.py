@@ -941,7 +941,7 @@ class Gen:
         near = close_links(self.b)
         if near: raise SystemExit(f'links closer than {LINK_GAP} mm to other copper: {"; ".join(near)}')
         bare = no_courtyard(self.b)
-        if bare: raise SystemExit(f'parts with no courtyard: {", ".join(bare)}')
+        if bare: raise SystemExit(f'parts with no courtyard, or one that does not cover their pads: {", ".join(bare)}')
         near = edge_links(self.b)
         if near: raise SystemExit(f'links closer than {EDGE_CLR} mm to the board\'s edge: {"; ".join(near)}')
         for what, bad in (('parts too near a pad soldered by hand', hand_room(self.b)), ('copper too thin round a plated hole', thin_rings(self.b)), ('a via at a pad', vias_at_pads(self.b))):
@@ -1350,7 +1350,7 @@ def ground_faults(b, antenna):
     for ly in (pcbnew.F_Cu, pcbnew.B_Cu):
         q = pcbnew.SHAPE_POLY_SET()
         for z in zs:
-            if z.GetLayer() == ly and z.GetNetname() == 'GND': q.BooleanAdd(z.GetFilledPolysList(ly))
+            if z.IsOnLayer(ly) and z.HasFilledPolysForLayer(ly) and z.GetNetname() == 'GND': q.BooleanAdd(z.GetFilledPolysList(ly))
         cu[ly] = q
         if q.Area() < 1e15: out.append(f'{pcbnew.LayerName(ly)}: {q.Area() / 1e12:.0f} mm2 of ground copper')
     for f in b.GetFootprints():
@@ -1370,7 +1370,7 @@ def ground_faults(b, antenna):
                 if p.GetNetname() != 'BAT+' or not p.IsOnLayer(ly): continue
                 o = pcbnew.SHAPE_POLY_SET(); p.TransformShapeToPolygon(o, ly, MM(Gen.BATTERY_CLR - 0.02), 1000, pcbnew.ERROR_INSIDE); o.BooleanIntersection(q)
                 if o.Area() > 1e9: out.append(f'{pcbnew.LayerName(ly)}: ground copper nearer than {Gen.BATTERY_CLR} to {f.GetReference()} pad {p.GetNumber()}, the battery\'s plus')
-        for what, grown in (('another net', [t for t in b.GetTracks() if t.GetNetname() != 'GND'] + [p for f in b.GetFootprints() for p in f.Pads() if p.GetNetname() != 'GND' and p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]),
+        for what, grown in (('another net', [g for _, net, g in drawn_copper(b, ly) if net != 'GND'] + [t for t in b.GetTracks() if t.GetNetname() != 'GND'] + [p for f in b.GetFootprints() for p in f.Pads() if p.GetNetname() != 'GND' and p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]),
                             ('a bare hole', [p for f in b.GetFootprints() for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH])):
             o = pcbnew.SHAPE_POLY_SET()                         # (all of them grown together and cut with the copper once: one by one takes minutes)
             for t in grown:
@@ -1379,7 +1379,7 @@ def ground_faults(b, antenna):
             o.BooleanIntersection(q)
             if o.Area() > 1e8: c = o.Outline(0).BBox().GetCenter(); out.append(f'{pcbnew.LayerName(ly)}: ground copper nearer than {Gen.GROUND_CLR} to {what} near ({T(c.x):.1f}, {T(c.y):.1f})')
     if not any(p.GetNetname() == 'BAT+' for f in b.GetFootprints() for p in f.Pads()): out.append('no pad of the battery\'s plus to keep clear of')
-    rings = [g for g in b.GetDrawings() if g.GetLayer() == pcbnew.F_Mask]; hole = next(f for f in b.GetFootprints() if f.GetReference() == 'H1').GetPosition(); r0, r1 = Gen.BARE_RING
+    rings = [g for g in b.GetDrawings() if g.IsOnLayer(pcbnew.F_Mask)]; hole = next(f for f in b.GetFootprints() if f.GetReference() == 'H1').GetPosition(); r0, r1 = Gen.BARE_RING
     if len(rings) != 1: out.append(f'{len(rings)} rings at the screw hole, not 1')
     for g in rings:
         if math.dist(g.GetCenter(), hole) > MM(0.01) or abs(g.GetWidth() - MM(r1 - r0)) > MM(0.01) or abs(g.GetRadius() - MM((r0 + r1) / 2)) > MM(0.01): out.append('the ring is not round the screw hole as drawn')
@@ -1396,26 +1396,44 @@ def ground_faults(b, antenna):
 
 
 EDGE_CLR = 0.75    # mm between a link and the board's outer edge, at least: a metal case stands round the edge, and solder mask alone is no insulation
+def drawn_copper(b, ly):
+    """What is drawn or written on a copper layer, on the board or in a part: [(what, its net, item)]. It is made in copper as a link is, and is in no list of links or pads."""
+    own = [(f'{f.GetReference()}: ', g) for f in b.GetFootprints() for g in [*f.GraphicalItems(), *f.GetFields()] if g.GetClass() != 'PCB_FIELD' or g.IsVisible()]
+    return [(who + ('text' if 'TEXT' in g.GetClass() or 'FIELD' in g.GetClass() else 'a drawing'), g.GetNetname() if hasattr(g, 'GetNetname') else '', g) for who, g in [*(('', g) for g in b.GetDrawings()), *own] if g.IsOnLayer(ly)]
+
+
 def edge_links(b, least=EDGE_CLR):
-    """Every copper nearer than `least` to the board's outer edge: ['R4 on F.Cu 0.71 from the edge near (97.8, 7.1)']. All but the controller's own pads, which its module
-    fixes beside the edge (0.55 and 0.61 from it), and the ground copper, which ground_faults holds to GROUND_EDGE."""
+    """Every copper nearer than `least` to the board's outer edge: ['R4 on F.Cu 0.71 from the edge near (97.8, 7.1)']: links, vias, pads, what is drawn or written on a copper layer, and poured
+    copper, on whichever layers each is. All but the controller's own pads, which its module fixes beside the edge (0.55 and 0.61 from it)."""
     T, e, out = pcbnew.ToMM, pcbnew.SHAPE_POLY_SET(), []; b.GetBoardPolygonOutlines(e, True); o = e.COutline(0)
     ring = pcbnew.SHAPE_LINE_CHAIN(); [ring.Append(o.CPoint(i % o.PointCount())) for i in range(o.PointCount() + 1)]; ring.SetClosed(False)          # (open: a closed one counts as filled)
-    for t in [*b.GetTracks(), *(p for f in b.GetFootprints() if f.GetReference() != 'U1' for p in f.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH)]:
-        for ly in (pcbnew.F_Cu, pcbnew.B_Cu):
-            if not t.IsOnLayer(ly) or not t.GetEffectiveShape(ly).Collide(ring, MM(least) - 1): continue
+    for ly in (pcbnew.F_Cu, pcbnew.B_Cu):
+        its = [(t.GetNetname() or 'a pad with no net', t) for t in [*b.GetTracks(), *(p for f in b.GetFootprints() if f.GetReference() != 'U1' for p in f.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH)] if t.IsOnLayer(ly)]
+        for what, t in its + [(what, g) for what, _, g in drawn_copper(b, ly)]:
+            s = t.GetEffectiveShape(ly)
+            if not s.Collide(ring, MM(least) - 1): continue
             lo, hi = 0.0, least
-            while hi - lo > 0.005: lo, hi = (lo, (lo + hi) / 2) if t.GetEffectiveShape(ly).Collide(ring, MM((lo + hi) / 2)) else ((lo + hi) / 2, hi)
-            c = t.GetEnd() if t.Type() == pcbnew.PCB_TRACE_T else t.GetPosition(); out.append(f'{t.GetNetname() or "a pad with no net"} on {pcbnew.LayerName(ly)} {hi:.2f} from the edge near ({T(c.x):.1f}, {T(c.y):.1f})')
+            while hi - lo > 0.005: lo, hi = (lo, (lo + hi) / 2) if s.Collide(ring, MM((lo + hi) / 2)) else ((lo + hi) / 2, hi)
+            c = t.GetEnd() if t.Type() == pcbnew.PCB_TRACE_T else t.GetPosition(); out.append(f'{what} on {pcbnew.LayerName(ly)} {hi:.2f} from the edge near ({T(c.x):.1f}, {T(c.y):.1f})')
+        for z in [*b.Zones(), *(z for f in b.GetFootprints() for z in f.Zones())]:
+            if z.GetIsRuleArea() or not z.IsOnLayer(ly) or not z.HasFilledPolysForLayer(ly): continue
+            q = z.GetFilledPolysList(ly)
+            if any(ring.Collide(r.CSegment(k), MM(least - 0.005)) for r in (q.COutline(i) for i in range(q.OutlineCount())) for k in range(r.SegmentCount())):          # (0.005: its rounds are chords)
+                out.append(f'poured copper of {z.GetNetname() or "no net"} on {pcbnew.LayerName(ly)} nearer than {least:g} to the edge')
     return sorted(set(out))
 
 
+# How much of a part's pads may lie outside its courtyard, mm2. Two parts' own courtyards, kept as they came, stop short: the switch's is its housing, past which its frame pads (15.3) and the two
+# round pads at its diode (1.6) reach; the controller's stops 0.4 short of the ends of its pads. Copper laid on what sticks out there is KiCad's clearance check's to find.
+PADS_OUT = {'GENERIC_ULP_HANDSOLDER': 16.9, 'XIAO-nRF52840': 7.1}
 def no_courtyard(b):
-    """The parts with no closed courtyard on their side: another part could stand on one of these and KiCad's check would say nothing (it leaves a missing courtyard out by default)."""
+    """The parts with no courtyard on their side, or one that doesn't cover their pads (PADS_OUT): another part could stand on one of these and KiCad's check would say nothing (a missing courtyard it leaves out by default)."""
     out = []
     for f in b.GetFootprints():
-        f.BuildCourtyardCaches()
-        if not f.GetCourtyard(pcbnew.B_CrtYd if f.IsFlipped() else pcbnew.F_CrtYd).OutlineCount(): out.append(f.GetReference())
+        f.BuildCourtyardCaches(); back = f.IsFlipped(); c = pcbnew.SHAPE_POLY_SET(f.GetCourtyard(pcbnew.B_CrtYd if back else pcbnew.F_CrtYd)); bare = 0.0
+        for p in f.Pads():
+            q = pcbnew.SHAPE_POLY_SET(); p.TransformShapeToPolygon(q, pcbnew.B_Cu if back else pcbnew.F_Cu, 0, 1000, pcbnew.ERROR_INSIDE); q.BooleanSubtract(c); bare += q.Area() / 1e12
+        if not c.OutlineCount() or bare > PADS_OUT.get(f.GetFPID().GetUniStringLibItemName(), 0.001): out.append(f.GetReference())
     return sorted(out)
 
 
@@ -1694,7 +1712,7 @@ def selftest():
     res['close links: on the other layer, or of the same net, is clear'] = beside(0.0, pcbnew.F_Cu) == [] and beside(0.1, net='A') == []
     import tempfile
     with tempfile.TemporaryDirectory() as td:                    # (each half as written, so a generator that stops naming its parts, or lets links close up, fails)
-        bare = json.load(open(PARTS))['bare']; edge, yards = [], []; every, wide, room, pegs, below, odd, grounds = [], [], [], [], [], [], []
+        bare = json.load(open(PARTS))['bare']; edge, yards, other, tiny = [], [], [], []; every, wide, room, pegs, below, odd, grounds = [], [], [], [], [], [], []
         for half in ('left', 'right'):
             out = os.path.join(td, half + '.kicad_pcb'); Gen('mikecinq', out, half).run(out); bw = pcbnew.LoadBoard(out)
             every.append(all(f.HasField('Fitted') and f.GetFieldText('Fitted') in ('factory', 'hand') for f in bw.GetFootprints() if f.GetReference() not in bare)); wide.append(close_links(bw) == [])
@@ -1702,6 +1720,18 @@ def selftest():
             def by_edge(d):
                 t = pcbnew.PCB_TRACK(bw); t.SetStart(V(side - s_ * (d + W / 2), 20)); t.SetEnd(V(side - s_ * (d + W / 2), 24)); t.SetWidth(MM(W)); t.SetLayer(pcbnew.B_Cu); bw.Add(t); n = len(edge_links(bw)); bw.Remove(t); return n
             edge.append((edge_links(bw), by_edge(0.70), by_edge(0.80)))
+            def put_by(d, kind):                                 # (other copper with its outer side `d` from the edge)
+                x = side - s_ * d; G_ = bw.FindNet('GND')
+                if kind == 'a line': g = pcbnew.PCB_SHAPE(bw, pcbnew.SHAPE_T_SEGMENT); g.SetStart(V(x - s_ * 0.1, 20)); g.SetEnd(V(x - s_ * 0.1, 24)); g.SetWidth(MM(0.2)); g.SetLayer(pcbnew.B_Cu)
+                elif kind == 'a word': g = pcbnew.PCB_TEXT(bw); g.SetText('GND'); g.SetLayer(pcbnew.F_Cu); g.SetPosition(V(x - s_ * 2, 22)); q = g.GetBoundingBox(); g.Move(pcbnew.VECTOR2I(MM(x) - (q.GetRight() if s_ > 0 else q.GetLeft()), 0))
+                else:
+                    g = pcbnew.ZONE(bw); ls = pcbnew.LSET(); ls.AddLayer(pcbnew.F_Cu); ls.AddLayer(pcbnew.B_Cu); g.SetLayerSet(ls); g.SetNet(G_); g.SetZoneName('ground'); q = pcbnew.SHAPE_POLY_SET(); q.NewOutline()
+                    for u, v in ((x, 20), (x - s_, 20), (x - s_, 24), (x, 24)): q.Append(V(u, v))
+                    g.Outline().Append(q); [g.SetFilledPolysList(ly, q) for ly in (pcbnew.F_Cu, pcbnew.B_Cu)]; g.SetIsFilled(True)
+                bw.Add(g); w = edge_links(bw); more = [z for z in ground_faults(bw, tuple(map(pcbnew.ToMM, (q0.GetLeft(), q0.GetTop(), q0.GetRight(), q0.GetBottom() - MM(Gen.ANTENNA_PAST))))) if 'nearer the edge' in z] if kind == 'a zone on both sides' else []; bw.Remove(g); return len(w), len(more)
+            q0 = next(z for z in bw.Zones() if z.GetIsRuleArea() and z.GetZoneName() == 'antenna').GetBoundingBox(); other.append([put_by(d, k) for d, k in ((0.55, 'a line'), (0.2, 'a word'), (0.55, 'a zone on both sides'))])
+            f_ = next(f for f in bw.GetFootprints() if f.GetReference() == 'R1'); own_ = [g for g in f_.GraphicalItems() if g.GetLayer() == pcbnew.F_CrtYd]; [f_.Remove(g) for g in own_]; p_ = f_.GetPosition()
+            t_ = pcbnew.PCB_SHAPE(f_, pcbnew.SHAPE_T_RECT); t_.SetStart(p_ - pcbnew.VECTOR2I(MM(0.1), MM(0.1))); t_.SetEnd(p_ + pcbnew.VECTOR2I(MM(0.1), MM(0.1))); t_.SetLayer(pcbnew.F_CrtYd); t_.SetWidth(MM(0.05)); f_.Add(t_); tiny.append(no_courtyard(bw)); f_.Remove(t_); [f_.Add(g) for g in own_]
             now, bt = no_courtyard(bw), next(f for f in bw.GetFootprints() if f.GetReference() == 'BT1'); mine = [g for g in bt.GraphicalItems() if g.GetLayer() == pcbnew.F_CrtYd]
             for g in mine: bt.Remove(g)
             yards.append((now, no_courtyard(bw))); [bt.Add(g) for g in mine]
@@ -1769,11 +1799,20 @@ def selftest():
         res['parts: every part on both boards the generator writes says what it is and who fits it'] = all(every)
         res['close links: none on either board the generator writes'] = all(wide)
         res['edge: no link nearer than 0.75 to the edge on either board; one 0.70 from it is named, one 0.80 is not (planted)'] = edge == [([], 1, 0)] * 2
-        res['courtyards: every part on both boards has one; the battery\'s pads without theirs are named (planted)'] = yards == [([], ['BT1'])] * 2
+        res[f'edge: a line drawn on copper, a word, and one ground zone on both sides, each less than 0.75 from the edge, are found; the zone by the ground copper\'s own check too (planted) {other}'] = all(a[0][0] == 1 and a[1][0] == 1 and a[2] == (2, 2) for a in other) and len(other) == 2
+        res['courtyards: one of 0.2 by 0.2 in the middle of a resistor is as good as none (planted)'] = tiny == [['R1']] * 2
+        res['courtyards: every part on both boards has one that covers its pads; the battery\'s pads without theirs are named (planted)'] = yards == [([], ['BT1'])] * 2
         res['hand room, rings, vias at pads: none on either board the generator writes'] = all(room)
         res['locating holes: a switch\'s four are drawn over what the pegs need, on both boards'] = all(pegs)
-    asks = lambda t: 'os.' + 'environ' in t or 'get' + 'env' in t          # (split, so that this line isn't one)
-    res['a board is made from this repository\'s files alone: nothing here asks the environment; a line that does is found (planted)'] = not asks(open(os.path.abspath(__file__)).read()) and asks("GAP = float(os." + "environ.get('GAP', '3'))")
+    # What a board depends on: this repository's files and the six kinds of footprint it takes from the installed KiCad's libraries (KLIB), so another KiCad may draw another board. Nothing in the
+    # environment: no script here or in case/ names a way to read it, whatever it is imported as. (A setting read some other way, from a file outside or a program run, this doesn't see.)
+    import ast, glob
+    def asks(t):
+        said = [n for q in ast.walk(ast.parse(t)) for n in ([q.id] if isinstance(q, ast.Name) else [q.attr] if isinstance(q, ast.Attribute) else [a.name for a in q.names] if isinstance(q, ast.ImportFrom) else [q.value] if isinstance(q, ast.Constant) else [])]
+        return any(n in ('environ', 'environb', 'getenv', 'getenvb', 'expandvars') for n in said)
+    own = open(os.path.abspath(__file__)).read(); cut = own.index('def selftest():'); files = [f for f in sorted(glob.glob(os.path.join(HERE, '*.py')) + glob.glob(os.path.join(HERE, '..', 'case', '*.py'))) if os.path.abspath(f) != os.path.abspath(__file__)]
+    res['environment: no script that makes a board or a case asks it; each of five ways to ask is found (planted)'] = len(files) >= 5 and not asks(own[:cut]) and not any(asks(open(f).read()) for f in files) and all(asks(t) for t in (
+        "g = float(os.environ.get('GAP', '3'))", "g = os.getenv('GAP')", 'from os import environ as e', "g = os.path.expandvars('$GAP')", "g = getattr(os, 'environ')['GAP']"))
     for name, v in res.items(): print('ok  ' if v else 'FAIL', name)
     sys.exit(0 if all(res.values()) else 1)
 

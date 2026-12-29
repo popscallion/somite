@@ -78,6 +78,7 @@ One of those footprints is linked to an MIT-licensed project; its notice is unde
 | 2026-12-28 | Generator: on the left half the links nearest the board's outer edge (the sensor's supply and ground, the inboard thumb key's row and column) move in to 0.75 mm from it, from 0.55 and 0.71; no part moves. The generator refuses any link nearer than that; the controller's own pads beside the edge, whose place its module fixes, are left out. The battery's pads get a courtyard, and a part without one is refused. A hidden setting, the environment variable `SOMITE_TOWER_GAP`, which moved the controller and the battery, is gone. |
 | 2026-12-28 | `check_wiring.py --selftest` breaks the right half's wiring on purpose too, no longer only the left's, and swaps two columns as well as two rows. |
 | 2026-12-28 | Generator: the three of the controller's plated holes that the board's inner edges cut (reset, the battery's plus, one spare) are marked as half-holes, as the switches' contacts are, so the drill file names them so. No ground via stands in the bare ring at the screw hole any more (one did on the right half). |
+| 2026-12-28 | The generator's checks read more; the boards are unchanged: copper that is drawn or written, and a zone on both sides, count at the board's edge; a part's courtyard has to cover its pads; no script may ask the environment. |
 
 ## Third-party notices
 

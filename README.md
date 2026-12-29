@@ -74,8 +74,8 @@ kicad-cli pcb drc somite-left.kicad_pcb
 "$KICAD_PY" generator/check_wiring.py somite-right.kicad_pcb right
 ```
 
-On a good board the design check lists about 375 results. Nearly all are silkscreen warnings; the 21 marked as errors are each
-switch's courtyard round its own diode (18) and the controller footprint's three half-pads at its window (3).
+On a good board the design check lists about 370 results. Nearly all are silkscreen warnings; the 18 marked as errors are each
+switch's courtyard round its own diode.
 
 `somite_gen.py` places every part and draws the key, column, row and controller wiring by rule. It takes the switch,
 controller and battery-pad footprints from [`generator/footprints/`](./generator/footprints/), the rest
@@ -106,7 +106,8 @@ half's overlay. KiCad's
 design check measures the board against [`generator/jlc-2layer.kicad_dru`](./generator/jlc-2layer.kicad_dru),
 manufacturing rules from JLCPCB's published 2-layer limits, which the generator writes beside every board.
 
-The generator gives the same board on every run, byte for byte: every item gets an identifier derived from what it is
+The generator gives the same board on every run with the same KiCad, byte for byte (the diodes, the sensor, its resistor and capacitor, the tweezers pad and the screw
+hole are footprints from KiCad's own libraries): every item gets an identifier derived from what it is
 (a part's reference, a pad's place in its part, a track's place on the board), so each run writes the board in the same
 order, and the design check names each part by its own reference.
 The generator refuses an outline its rounding can't make one clean piece rather than falling back to square corners.
